@@ -1,0 +1,79 @@
+# pi-remote
+
+[English](./README.md) | [简体中文](./README.zh-CN.md)
+
+在手机浏览器里经 Tailscale 使用本机的 [Pi](https://github.com/earendil-works/pi)：选目录、看会话、恢复或新建、对话。一份会话共用一个 `pi --mode rpc` 子进程；关闭页面不会中止运行。服务端只读扫描 `~/.pi/agent/sessions`，历史和写入都交给 Pi；不安装扩展、不链接 SDK、不读取凭据。
+
+## 本机启动
+
+需要 Node.js 26、已在终端配置好的 `pi`（实测 1.7.0），以及仓库内的 `web/`。不用 `npm install`。
+
+```sh
+./bin/pi-remote            # 或 node src/server.ts
+# 打开 http://127.0.0.1:8787
+node --test               # 离线测试；所有子进程都是 fake-pi
+```
+
+默认监听回环地址和本机的 Tailscale 地址（`listen: "tailscale"`），手机连入 tailnet 后直接打开 `http://<机器名>:8787`，不需要 `tailscale serve`。Ctrl-C 会先关闭各子进程的 stdin，超时才发送终止信号。启动 Worker 时会移除全部 `PI_SUBAGENT_*` 环境变量，不继承父任务的控制桥。
+
+## 可选配置
+
+手动创建 `~/.config/pi-remote/config.json`；也可用环境变量 `PI_REMOTE_CONFIG` 指向其他 JSON 文件。以下为全部默认值：
+
+```json
+{
+  "port": 8787,
+  "listen": "tailscale",
+  "hostname": "",
+  "requireIdentity": false,
+  "login": "",
+  "browseRoot": "~/Code",
+  "piExecutable": "pi",
+  "idleMinutes": 15
+}
+```
+
+- **远程访问**：`hostname` 是这台机器的 tailnet 域名（`<机器名>.<tailnet>.ts.net`，不带协议、端口）。留空时启动会用 `tailscale status --json` 自动取得；取不到则只接受系统主机名和 IP。默认不校验身份头，访问控制交给 Tailscale ACL。若想在服务端再加一层，设 `requireIdentity: true` 并把 `login` 填为获准访问的完整 Tailscale 登录名（精确匹配，未填则远程请求一律拒绝）。不使用 `X-Forwarded-Host` 来授权。
+- `listen` 决定监听范围：
+  - `"tailscale"`（默认）：回环 + 启动时本机的 Tailscale IPv4 地址。只有 tailnet 内的设备能连，访问者由 Tailscale ACL 控制；流量由 WireGuard 加密，但浏览器看到的是 HTTP。启动时 Tailscale 未连接则只监听回环，连上后需重启。
+  - `"loopback"`：只监听 `127.0.0.1`，远程访问走下面的 `tailscale serve`（HTTPS）。`requireIdentity: true` 只能在这个模式下使用，因为身份头只有经 Serve 转发才可信。
+  - `"all"`：监听 `0.0.0.0`。**ACL 管不到局域网**：同一 Wi-Fi/网段的任何设备都能无鉴权访问，等于能以本机用户执行命令。只在完全可信的网络使用。
+  - 任何模式都校验 `Host` 与 `Origin`，只接受本机名、tailnet 域名及本机地址。
+- `browseRoot` 限制目录浏览及新目录选择；已有历史会话的工作目录即使在根之外也可打开。**不是 Pi 的文件访问沙箱**。`piExecutable` 只指定可执行文件，不是 shell 命令。
+- `idleMinutes` 只回收没有浏览器且空闲的 Worker。Pi 和本服务使用默认的会话存储布局；自定义 Pi 会话库不在索引范围内。
+
+## 对话中的模型选择
+
+点对话顶栏的模型名打开面板。有可用的自选模型时默认显示「自选模型」，可切到「全部模型」；未配置、配置为空或没有模式命中时只显示全部。搜索支持提供商、模型 ID 和名称。✓ 标记的是当前会话的模型，并非启动默认模型。
+
+- 全部模型来自该 Worker 的 `get_available_models` RPC，不是 Pi 的完整公开目录。Pi 1.7.0 不通过只读 RPC 暴露 scoped models。服务因此在 Worker 启动时只读 agent 目录（默认 `~/.pi/agent`）的 `settings.json`、`trust.json` 和受信任项目的 `.pi/settings.json`，只保留模型筛选及默认模型字段。不读凭据或 `models.json`，不改设置。
+- 自选来源是 Pi 的 `enabledModels`（TUI 的 `/scoped-models` 可保存）。受信任项目同名数组**替换**全局数组，缺省才继承。只取当前工作目录的项目设置；信任按最近的已保存目录决定，其次用全局 `defaultProjectTrust`（RPC 不能弹窗询问信任）。CLI 的 `--models` 优先于配置，pi-remote 不传这个参数。
+- 模式依次解析：支持 `provider/id`、裸 ID、ID/名称片段及不区分大小写的 glob（如 `openai/*:high`）。自选保留模式和匹配顺序、重复项取首次；全部把当前模型、配置的默认模型置前，其余按 provider 稳定排序。后缀用于 Pi 启动或轮换，普通点选只发 `set_model`，思考强度由 Pi 决定，也可在面板单独调整。
+- 这是持久化设置在 RPC 可用目录上的视图。另一个 TUI 未保存的勾选、扩展在内存里改写的 scope 或临时信任决定，RPC 无法同步。修改配置后新开的 Worker 会读取新设置；服务不跟随设置文件本身的符号链接。
+
+## Tailscale Serve（可选，需要 HTTPS 时）
+
+默认的直连模式是 HTTP；需要 HTTPS（例如把页面加到主屏幕作为 PWA、使用剪贴板等只在安全上下文可用的功能）时，设 `listen: "loopback"` 并用 Serve。
+
+先验证本机可用并确认 `hostname`，再由你在目标机器上执行：
+
+```sh
+tailscale serve http://127.0.0.1:8787     # 前台；Ctrl-C 停止此转发
+tailscale serve status
+```
+
+在手机上连入 tailnet，打开 `https://<hostname>/`。使用 **Serve，不是 Funnel**。确认该端口未被其他 Serve 服务占用。不要公开反代、开放局域网监听，也不要让不可信的本机进程/代理代填身份头。默认依赖 ACL 限制访问者；没有 ACL 隔离时应开启 `requireIdentity`。能操作 Pi 基本等于能以本机用户运行命令。Serve 端到端、带标签节点及手机锁屏请在自己的 tailnet 实测。
+
+## 并存与限制
+
+- 同一会话别同时在 CLI 和网页写。服务轮询文件的 inode、大小和修改时间，检测**空闲期**的外部改动并阻止新写命令；重新打开后加载磁盘历史。最近 30 秒改动且没有活跃 Worker 的文件也会在列表提示。不是文件锁，无法可靠区分运行期间的并发写入。
+- SSE 每次连接先发送 `snapshot`，随后每 15 秒发送具名心跳 `event: ping`（`data: {}`）。不订阅 `ping` 不影响实时事件。
+- 快照中的 `dialogDeadlines` 按对话框 ID 给出 ISO 8601 截止时间，只含带 `timeout` 的未作答对话框，重连不会重置倒计时。`runningTools` 按 `toolCallId` 列出已开始但未结束的工具；每项包含 `toolName`、`args` 和最近一次更新的 `partialResult`（尚无更新时为 `null`）。两个字段没有条目时均为 `{}`。
+- RPC 事件保留 Pi 原格式（含毫秒时间戳）；服务生成的日期为 ISO 8601。`worker.dialog_resolved`（`event: worker`，`data: {"type":"dialog_resolved","id":"…"}`）通知其他标签页关闭已作答 / 超时的弹框。
+- 图片和命令使用 JSON，请求体上限 16 MiB。冷启动和大历史首次加载可能有短暂等待；不预热 Pi，不注册后台自启。
+
+## 设计与许可
+
+- 设计背景与取舍见 [DESIGN.md](./DESIGN.md)。
+- 前端内置的第三方库（Preact、htm、marked、DOMPurify）的版本、来源与许可见 [web/vendor/VENDOR.md](./web/vendor/VENDOR.md)。
+- 本项目以 [MIT](./LICENSE) 许可发布。

@@ -1,0 +1,26 @@
+{
+  "name": "pi-remote",
+  "version": "0.1.0",
+  "description": "Use the Pi coding agent on your own machine from a phone browser over Tailscale.",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "author": "specode",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/specode/pi-remote.git"
+  },
+  "homepage": "https://github.com/specode/pi-remote#readme",
+  "bugs": "https://github.com/specode/pi-remote/issues",
+  "keywords": ["pi", "coding-agent", "tailscale", "remote", "mobile"],
+  "engines": {
+    "node": ">=26"
+  },
+  "bin": {
+    "pi-remote": "bin/pi-remote"
+  },
+  "scripts": {
+    "start": "node src/server.ts",
+    "test": "node --test"
+  }
+}
