@@ -32,6 +32,21 @@ Open `http://127.0.0.1:8787` locally, or `http://<machine-name>:8787` from a pho
 node --test            # offline; every child process is a fake Pi
 ```
 
+## Run as a background service (optional, macOS)
+
+```sh
+./bin/pi-remote service install      # register and start; run again to update
+./bin/pi-remote service status
+./bin/pi-remote service uninstall    # stop and remove
+```
+
+`install` writes `~/Library/LaunchAgents/com.specode.pi-remote.plist` and loads it into launchd: the server starts at login, is restarted after a crash (at most every 10 seconds), and logs to `~/Library/Logs/pi-remote.log`. It is a per-user agent, so it runs only while you are logged in. Nothing is registered unless you run `install`.
+
+- The service is started through your login shell (`$SHELL -lic`; zsh or bash, otherwise `/bin/zsh`), so `node`, `pi` and `tailscale` are found and Pi gets the same environment as in a new terminal. Run `install` again after changing your shell configuration.
+- The plist stores the repository's absolute path, so run `install` again after moving it. `PI_REMOTE_CONFIG`, if set during `install`, is stored too.
+- Stopping or restarting the service ends any Pi process it is running. If a manually started instance holds the port, the service fails to start and keeps retrying.
+- The Mac is unreachable while asleep; that is a system setting.
+
 ## Configuration
 
 Optional. Create `~/.config/pi-remote/config.json`, or point `PI_REMOTE_CONFIG` at another JSON file. These are the defaults:
@@ -60,7 +75,7 @@ Optional. Create `~/.config/pi-remote/config.json`, or point `PI_REMOTE_CONFIG` 
 
 ## Access and security
 
-- **`"tailscale"` (default).** Only tailnet devices can connect, so Tailscale ACLs decide who gets in. Traffic is encrypted by WireGuard, but the browser sees plain HTTP. If Tailscale is down at startup the server listens on loopback only; restart once it is up.
+- **`"tailscale"` (default).** Only tailnet devices can connect, so Tailscale ACLs decide who gets in. Traffic is encrypted by WireGuard, but the browser sees plain HTTP. If Tailscale is down at startup the server listens on loopback only, checks every 5 seconds, and adds the Tailscale address once it appears.
 - **`"loopback"` with `tailscale serve`.** Use this when you need HTTPS, for example for browser features limited to secure contexts:
 
   ```sh

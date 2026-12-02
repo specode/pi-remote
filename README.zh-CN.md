@@ -16,6 +16,21 @@ node --test               # 离线测试；所有子进程都是 fake-pi
 
 默认监听回环地址和本机的 Tailscale 地址（`listen: "tailscale"`），手机连入 tailnet 后直接打开 `http://<机器名>:8787`，不需要 `tailscale serve`。Ctrl-C 会先关闭各子进程的 stdin，超时才发送终止信号。启动 Worker 时会移除全部 `PI_SUBAGENT_*` 环境变量，不继承父任务的控制桥。
 
+## 注册为后台服务（可选，macOS）
+
+```sh
+./bin/pi-remote service install      # 注册并立即启动；重复执行即更新
+./bin/pi-remote service status
+./bin/pi-remote service uninstall    # 停止并移除
+```
+
+`install` 写入 `~/Library/LaunchAgents/com.specode.pi-remote.plist` 并交给 launchd：登录后自动启动，异常退出后重启（间隔至少 10 秒），输出写到 `~/Library/Logs/pi-remote.log`。这是用户级服务，登录后才运行。不执行 `install` 就不会注册。
+
+- 服务经登录 shell（`$SHELL -lic`，仅 zsh / bash，其余用 `/bin/zsh`）启动，因此 `node`、`pi`、`tailscale` 的查找以及 Pi 子进程拿到的环境变量与新开的终端一致。改了 shell 配置后需重启服务（再执行一次 `install`）。
+- plist 记录的是仓库的绝对路径，移动仓库后要重新 `install`。安装时若设置了 `PI_REMOTE_CONFIG`，其绝对路径也会写入。
+- 服务停止或重启时，正在运行的 Pi 子进程会一并结束。手动启动的实例占着同一端口时，服务会启动失败并反复重试。
+- Mac 睡眠后无法访问，这需要在系统设置里另行处理。
+
 ## 可选配置
 
 手动创建 `~/.config/pi-remote/config.json`；也可用环境变量 `PI_REMOTE_CONFIG` 指向其他 JSON 文件。以下为全部默认值：
@@ -35,7 +50,7 @@ node --test               # 离线测试；所有子进程都是 fake-pi
 
 - **远程访问**：`hostname` 是这台机器的 tailnet 域名（`<机器名>.<tailnet>.ts.net`，不带协议、端口）。留空时启动会用 `tailscale status --json` 自动取得；取不到则只接受系统主机名和 IP。默认不校验身份头，访问控制交给 Tailscale ACL。若想在服务端再加一层，设 `requireIdentity: true` 并把 `login` 填为获准访问的完整 Tailscale 登录名（精确匹配，未填则远程请求一律拒绝）。不使用 `X-Forwarded-Host` 来授权。
 - `listen` 决定监听范围：
-  - `"tailscale"`（默认）：回环 + 启动时本机的 Tailscale IPv4 地址。只有 tailnet 内的设备能连，访问者由 Tailscale ACL 控制；流量由 WireGuard 加密，但浏览器看到的是 HTTP。启动时 Tailscale 未连接则只监听回环，连上后需重启。
+  - `"tailscale"`（默认）：回环 + 启动时本机的 Tailscale IPv4 地址。只有 tailnet 内的设备能连，访问者由 Tailscale ACL 控制；流量由 WireGuard 加密，但浏览器看到的是 HTTP。启动时 Tailscale 未连接则先只监听回环，每 5 秒检查一次，地址出现后自动补上监听。
   - `"loopback"`：只监听 `127.0.0.1`，远程访问走下面的 `tailscale serve`（HTTPS）。`requireIdentity: true` 只能在这个模式下使用，因为身份头只有经 Serve 转发才可信。
   - `"all"`：监听 `0.0.0.0`。**ACL 管不到局域网**：同一 Wi-Fi/网段的任何设备都能无鉴权访问，等于能以本机用户执行命令。只在完全可信的网络使用。
   - 任何模式都校验 `Host` 与 `Origin`，只接受本机名、tailnet 域名及本机地址。
@@ -70,7 +85,7 @@ tailscale serve status
 - SSE 每次连接先发送 `snapshot`，随后每 15 秒发送具名心跳 `event: ping`（`data: {}`）。不订阅 `ping` 不影响实时事件。
 - 快照中的 `dialogDeadlines` 按对话框 ID 给出 ISO 8601 截止时间，只含带 `timeout` 的未作答对话框，重连不会重置倒计时。`runningTools` 按 `toolCallId` 列出已开始但未结束的工具；每项包含 `toolName`、`args` 和最近一次更新的 `partialResult`（尚无更新时为 `null`）。两个字段没有条目时均为 `{}`。
 - RPC 事件保留 Pi 原格式（含毫秒时间戳）；服务生成的日期为 ISO 8601。`worker.dialog_resolved`（`event: worker`，`data: {"type":"dialog_resolved","id":"…"}`）通知其他标签页关闭已作答 / 超时的弹框。
-- 图片和命令使用 JSON，请求体上限 16 MiB。冷启动和大历史首次加载可能有短暂等待；不预热 Pi，不注册后台自启。
+- 图片和命令使用 JSON，请求体上限 16 MiB。冷启动和大历史首次加载可能有短暂等待；不预热 Pi，不会自动注册后台自启。
 
 ## 设计与许可
 
