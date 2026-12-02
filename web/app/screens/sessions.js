@@ -41,8 +41,9 @@ export function SessionsScreen({ cwd, activePath, activeWorker, embedded }) {
             <span class="row-title">${s.name || s.firstMessage || '（空会话）'}</span>
             <span class="row-sub">
               ${relTime(s.modified)}
+              ${s.host === 'terminal' ? html`<span class="badge badge-term">电脑终端</span>` : null}
               ${s.running ? html`<span class="badge badge-run">运行中</span>` : null}
-              ${!s.running && s.workerId ? html`<span class="badge">已打开</span>` : null}
+              ${!s.running && s.host === 'worker' ? html`<span class="badge">已打开</span>` : null}
               ${s.externallyModified ? html`<span class="badge badge-warn">可能在别处运行</span>` : null}
             </span>
           </span>

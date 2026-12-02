@@ -4,6 +4,8 @@
 
 const DIALOG_METHODS = new Set(['select', 'confirm', 'input', 'editor']);
 
+const isAsk = (a) => a && typeof a.toolCallId === 'string' && Array.isArray(a.questions);
+
 export function isDialogRequest(req) {
   return req && req.type === 'extension_ui_request' && DIALOG_METHODS.has(req.method);
 }
@@ -29,6 +31,11 @@ export function emptyChatState() {
     queue: { steering: [], followUp: [] },
     retry: null, // 自动重试信息
     compaction: null, // 正在进行的压缩 { reason }
+    host: { kind: 'worker' }, // 会话宿主：worker（pi-remote 的后台进程）或 terminal（电脑终端里的 pi）
+    asks: [], // 终端里打开的 ask_user_question 问卷 { toolCallId, questions }
+    hostPrompt: null, // 终端里等待作答的其他对话框 { kind, title }，只能在电脑上操作
+    takeover: null, // 有电脑终端在等后台进程空闲后接手 { pid }
+    detached: null, // 宿主已离开（交给终端 / 终端退出 / 重新加载），页面会自动重新打开 { reason }
   };
 }
 
@@ -53,6 +60,10 @@ export function fromSnapshot(snap) {
     exited: snap.exited || null,
     externallyModified: !!snap.externallyModified,
     compaction: session.isCompacting ? { reason: 'unknown' } : null,
+    host: snap.host && snap.host.kind ? snap.host : { kind: 'worker' },
+    asks: Array.isArray(snap.asks) ? snap.asks.filter(isAsk) : [],
+    hostPrompt: snap.hostPrompt || null,
+    takeover: snap.takeover || null,
     tools: toolsFromSnapshot(snap.runningTools),
     dialogDeadlines: deadlinesFromSnapshot(snap.dialogDeadlines),
   };
@@ -213,6 +224,17 @@ export function applyRpc(state, ev) {
     }
     case 'thinking_level_changed':
       return { ...state, session: { ...state.session, thinkingLevel: ev.level } };
+    case 'model_changed':
+      return ev.model ? { ...state, session: { ...state.session, model: ev.model } } : state;
+    case 'ask_prompt': {
+      const ask = { toolCallId: ev.toolCallId, questions: ev.questions };
+      if (!isAsk(ask)) return state;
+      return { ...state, asks: [...state.asks.filter((a) => a.toolCallId !== ask.toolCallId), ask] };
+    }
+    case 'ask_closed':
+      return removeAsk(state, ev.toolCallId);
+    case 'host_prompt':
+      return { ...state, hostPrompt: ev.active ? { kind: ev.kind, title: ev.title || '' } : null };
     case 'compaction_start':
       return { ...state, compaction: { reason: ev.reason } };
     case 'compaction_end':
@@ -270,7 +292,10 @@ function applyUiRequest(state, req) {
 // 应用一条 worker 事件
 export function applyWorker(state, ev) {
   if (!ev) return state;
+  if (ev.type === 'detached') return { ...state, detached: { reason: ev.reason }, isRunning: false, streaming: null, dialogs: [] };
+  if (ev.type === 'takeover') return { ...state, takeover: ev.takeover || null };
   if (ev.type === 'exited') {
+    if (state.detached) return state; // 已在切换宿主，不显示“进程已退出”
     const { type, ...rest } = ev;
     return { ...state, exited: rest, isRunning: false, streaming: null, dialogs: [] };
   }
@@ -278,6 +303,10 @@ export function applyWorker(state, ev) {
   // 某个对话框已在别处作答或已超时
   if (ev.type === 'dialog_resolved' && ev.id) return removeDialog(state, ev.id);
   return state;
+}
+
+export function removeAsk(state, toolCallId) {
+  return { ...state, asks: state.asks.filter((a) => a.toolCallId !== toolCallId) };
 }
 
 export function removeDialog(state, id) {

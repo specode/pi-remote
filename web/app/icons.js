@@ -17,6 +17,8 @@ const P = {
   check: 'M5 12l5 5 9-10',
   alert: 'M12 8v5M12 16h.01M10.3 3.9L2.5 17.5A2 2 0 004.2 20.5h15.6a2 2 0 001.7-3L13.7 3.9a2 2 0 00-3.4 0z',
   search: 'M11 4a7 7 0 100 14 7 7 0 000-14zM20 20l-4-4',
+  monitor: 'M3 5h18v11H3zM8 20h8M12 16v4',
+  copy: 'M9 9h10v10H9zM5 15V5h10',
 };
 
 export function Icon({ name, size = 20, class: cls = '' }) {

@@ -12,13 +12,13 @@ export function modelLabel(model) {
   return model.name || model.id;
 }
 
-export function ModelSheet({ workerId, session, onClose, onChanged }) {
+export function ModelSheet({ workerId, session, initialQuery, onClose, onChanged }) {
   const [models, setModels] = useState(null);
   const [levels, setLevels] = useState(null);
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(false);
   const [view, setView] = useState('scoped');
-  const [query, setQuery] = useState('');
+  const [query, setQuery] = useState(initialQuery || '');
   const cur = session.model;
 
   const loadLevels = () =>
@@ -101,17 +101,24 @@ export function ModelSheet({ workerId, session, onClose, onChanged }) {
   <//>`;
 }
 
-export function MenuSheet({ state, onClose, onRename, onCompact, onStats, onReconnect }) {
-  const item = (label, fn, disabled) =>
-    html`<button class="option" disabled=${disabled} onClick=${() => (onClose(), fn())}>${label}</button>`;
+export function MenuSheet({ state, onClose, onRename, onCompact, onStats, onCopy, onNew, onReload, onReconnect }) {
+  const item = (label, fn, disabled, hint) =>
+    html`<button class="option" disabled=${disabled} onClick=${() => (onClose(), fn())}>
+      <span>${label}</span>${hint ? html`<span class="muted small">${hint}</span>` : null}
+    </button>`;
+  const host = state.host?.kind === 'terminal' ? `电脑终端（pid ${state.host.pid}）` : 'pi-remote 后台进程';
   return html`<${Sheet} title="会话" onClose=${onClose}>
     <div class="options">
-      ${item('重命名', onRename, !state.ready)}
-      ${item('压缩上下文', onCompact, !state.ready || state.isRunning || !!state.compaction)}
-      ${item('用量统计', onStats, !state.ready)}
+      ${item('复制最后一条回复', onCopy, !state.ready, '/copy')}
+      ${item('重命名', onRename, !state.ready, '/name')}
+      ${item('压缩上下文', onCompact, !state.ready || state.isRunning || !!state.compaction, '/compact')}
+      ${item('用量统计', onStats, !state.ready, '/session')}
+      ${item('新建会话', onNew, false, '/new')}
+      ${item('重新加载 Pi', onReload, !state.ready || state.isRunning, '/reload · 扩展、技能、提示模板改动后使用')}
       ${item('重新连接', onReconnect)}
     </div>
     <div class="kv">
+      <div><span class="muted">运行在</span><span>${host}</span></div>
       <div><span class="muted">目录</span><span>${prettyPath(state.cwd)}</span></div>
       <div><span class="muted">会话文件</span><span>${state.sessionFile ? prettyPath(state.sessionFile) : '尚未写入'}</span></div>
       <div><span class="muted">Worker</span><span>${state.workerId}</span></div>

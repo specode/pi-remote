@@ -4,8 +4,9 @@
 
 Use [Pi](https://github.com/earendil-works/pi) on your own machine from a phone browser over Tailscale: pick a directory, browse its sessions, resume or start one, and chat.
 
-- **Low footprint.** Each open session is a plain `pi --mode rpc` child process started in the session's working directory, so extensions, models and project settings behave exactly as in the terminal. No Pi fork, no SDK linkage, no Pi extension to install, no writes to Pi's configuration, no credentials read.
+- **Low footprint.** Each open session is a plain `pi --mode rpc` child process started in the session's working directory, so extensions, models and project settings behave exactly as in the terminal. No Pi fork, no SDK linkage, no writes to Pi's configuration, no credentials read.
 - **Survives disconnects.** Pi keeps running when the phone locks or drops off the network. Every reconnect starts from a full snapshot, including the message being generated, running tools and unanswered dialogs.
+- **Terminal and phone share a session (optional).** With the bridge extension installed, the `pi` running in your terminal and the phone work on the same session live: both see each other's input and the streamed output, and sessions are handed over between terminal and phone without forking.
 - **Extension dialogs work.** `select` / `confirm` / `input` / `editor` requests (for example `ask_user_question`) are answered from the phone.
 - **No dependencies, no build.** The server is TypeScript run directly by Node.js using built-in modules only. The frontend is native ES modules with vendored Preact.
 
@@ -46,6 +47,29 @@ node --test            # offline; every child process is a fake Pi
 - The plist stores the repository's absolute path, so run `install` again after moving it. `PI_REMOTE_CONFIG`, if set during `install`, is stored too.
 - Stopping or restarting the service ends any Pi process it is running. If a manually started instance holds the port, the service fails to start and keeps retrying.
 - The Mac is unreachable while asleep; that is a system setting.
+
+## Share sessions with the terminal (optional)
+
+```sh
+./bin/pi-remote extension install    # symlinks extension/ into ~/.pi/agent/extensions/
+./bin/pi-remote extension status
+./bin/pi-remote extension uninstall
+```
+
+Run `/reload` in any `pi` that is already open. The extension only adds a symlink; Pi's `settings.json` is untouched. While pi-remote is not running, it just retries a local socket (`~/.config/pi-remote/bridge.sock`, override with `PI_REMOTE_SOCKET`) every 3 seconds.
+
+A session always has exactly one Pi process writing to it:
+
+- **Open in a terminal:** the phone attaches to that terminal. It can read along live, send and queue messages, abort, change model and thinking level, compact, rename, and answer `ask_user_question` questionnaires raised in the terminal (first answer wins).
+- **Open on the phone first, then in a terminal** (`pi -c`, `--session`, `/resume`): an idle background process hands the session to the terminal at once. A running one finishes its turn first while the terminal pauses input; the terminal then reloads the session and takes over. The phone offers "interrupt and hand over".
+- **Terminal quits or switches session:** the phone continues on a background process automatically.
+- **Two terminals on one session:** the second pauses input until the first closes.
+
+The terminal footer shows `📱` when linked and `📱 2` when two pages are watching. `/remote` shows the status, `/remote off` unlinks this terminal, `/remote on` relinks it.
+
+The phone's input box implements Pi's everyday built-in commands: `/model [name]`, `/thinking [level]`, `/name [name]`, `/compact [instructions]`, `/session`, `/copy`, `/new`, `/resume`, `/reload`. Terminal-only commands such as `/settings`, `/login`, `/tree`, `/fork` and `/export` are stopped with a notice instead of being sent to the model. Extension commands, skills and prompt templates go to Pi as usual.
+
+Other extensions' select/confirm/input dialogs and custom screens raised in the terminal appear only on the computer; the phone tells you one is waiting.
 
 ## Configuration
 
@@ -95,7 +119,7 @@ Tap the model name in the chat header. The picker has two views, like Pi's `/mod
 
 ## Limits
 
-- Do not write to the same session from the terminal and the web page at once. Pi has no session lock. The server detects outside changes to the session file while a worker is idle and disables input until you reload, but it cannot tell concurrent writes apart during a run.
+- Without the bridge extension, do not write to the same session from the terminal and the web page at once. Pi has no session lock. The server detects outside changes to the session file while a worker is idle and disables input until you reload, but it cannot tell concurrent writes apart during a run.
 - Only the current branch of a session is shown. There is no tree, fork or clone view.
 - No terminal, file browser, git panel, multi-machine or multi-user support, by design.
 - Only Pi's default session directory (`~/.pi/agent/sessions`) is indexed.

@@ -3,6 +3,7 @@ import { html, useEffect, useMemo, useRef, useState } from '../html.js';
 import { Icon } from '../icons.js';
 import { toast } from '../ui.js';
 import { cx, load, store } from '../util.js';
+import { completionList } from './commands.js';
 
 const MAX_SIDE = 2048; // 图片长边上限
 const MAX_BYTES = 3 * 1024 * 1024; // 超过就重新编码
@@ -63,13 +64,8 @@ export function Composer({
       );
     }
   }, [!!slash]);
-  const matches = useMemo(() => {
-    if (!slash || !commands) return [];
-    const q = slash[1].toLowerCase();
-    const starts = commands.filter((c) => c.name.toLowerCase().startsWith(q));
-    const contains = commands.filter((c) => !c.name.toLowerCase().startsWith(q) && c.name.toLowerCase().includes(q));
-    return [...starts, ...contains].slice(0, 30);
-  }, [slash?.[1], commands]);
+  // 内置命令立即可用；Pi 的命令列表加载完后补上
+  const matches = useMemo(() => (slash ? completionList(commands || [], slash[1]) : []), [slash?.[1], commands]);
   useEffect(() => setSel(0), [slash?.[1]]);
   const pickCommand = (c) => {
     setText('/' + c.name + ' ');
@@ -104,13 +100,15 @@ export function Composer({
     if (!canSend) return;
     setSending(true);
     try {
-      await onSend({
+      const keep = await onSend({
         text,
         images: images.map(({ data, mimeType }) => ({ type: 'image', data, mimeType })),
         mode: isRunning ? mode : null,
       });
-      setText('');
-      setImages([]);
+      if (keep !== true) {
+        setText('');
+        setImages([]);
+      }
     } catch (e) {
       toast('发送失败：' + (e.message || e), 'error');
     } finally {
@@ -144,7 +142,7 @@ export function Composer({
               onMouseDown=${(e) => e.preventDefault()}
               onClick=${() => pickCommand(c)}
             >
-              <span class="completion-name">/${c.name}</span>
+              <span class="completion-name">/${c.name}${c.hint ? html` <span class="muted">${c.hint}</span>` : null}</span>
               <span class="completion-desc">${c.description || sourceLabel(c.source)}</span>
             </button>`,
           )}
@@ -212,7 +210,7 @@ export function Composer({
 }
 
 function sourceLabel(s) {
-  return { extension: '扩展命令', prompt: '提示模板', skill: '技能' }[s] || '';
+  return { extension: '扩展命令', prompt: '提示模板', skill: '技能', builtin: '内置' }[s] || '';
 }
 
 let imgSeq = 0;

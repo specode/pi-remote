@@ -6,15 +6,18 @@ import { api, rpc } from '../api.js';
 import { navigate, routeHref } from '../router.js';
 import { Icon } from '../icons.js';
 import { Loading, ErrorBox, toast } from '../ui.js';
-import { prettyPath } from '../util.js';
+import { prettyPath, copyText } from '../util.js';
 import {
   emptyChatState,
   fromSnapshot,
   applyRpc,
   applyWorker,
   removeDialog,
+  removeAsk,
   messageText,
 } from '../chat/store.js';
+import { classifyInput, matchModel, THINKING_LEVELS } from '../chat/commands.js';
+import { AskSheet } from '../chat/ask.js';
 import { WorkerStream } from '../chat/stream.js';
 import { MessageList } from '../chat/messages.js';
 import { Composer } from '../chat/composer.js';
@@ -61,7 +64,10 @@ function ChatScreen({ workerId, path, cwd }) {
   const [conn, setConn] = useState('connecting');
   const [inject, setInject] = useState(null);
   const [sheet, setSheet] = useState(null); // 'model' | 'menu' | 'rename' | 'stats'
+  const [modelQuery, setModelQuery] = useState('');
+  const [hiddenAsks, setHiddenAsks] = useState(() => new Set());
   const [reopening, setReopening] = useState(false);
+  const [reopenFailed, setReopenFailed] = useState(false);
   const streamRef = useRef(null);
   const stateRef = useRef(state);
   stateRef.current = state;
@@ -155,10 +161,16 @@ function ChatScreen({ workerId, path, cwd }) {
       navigate('/chat', { path: state.sessionFile, cwd: state.cwd || cwd, w: workerId }, { replace: true });
   }, [state.sessionFile]);
 
+  // 宿主离开（交给电脑终端、终端退出、重新加载）：自动重新打开，服务端会给出新的宿主
+  useEffect(() => {
+    if (state.detached) reopen({ detached: true });
+  }, [state.detached]);
+
   const reopen = async (opts) => {
     const file = stateRef.current.sessionFile || path;
     if (!file) return;
     setReopening(true);
+    setReopenFailed(false);
     try {
       // 服务端对“已被外部修改”的 worker 会先关闭再新开一个 Pi 从磁盘加载，所以重新加载也是普通 open
       const res = await api.openSession(file);
@@ -169,6 +181,7 @@ function ChatScreen({ workerId, path, cwd }) {
         navigate('/chat', { path: file, cwd: stateRef.current.cwd || cwd, w: res.workerId }, { replace: true });
       }
     } catch (e) {
+      setReopenFailed(true);
       toast('重新打开失败：' + e.message, 'error');
     } finally {
       setReopening(false);
@@ -220,6 +233,12 @@ function ChatScreen({ workerId, path, cwd }) {
 
   // ---- 操作 ----
   const send = async ({ text, images, mode }) => {
+    const c = classifyInput(text, images);
+    if (c?.kind === 'terminal') {
+      toast(`/${c.name} 只能在电脑终端里使用`, 'warning');
+      return true; // 保留输入
+    }
+    if (c?.kind === 'builtin') return builtin(c);
     const cmd = { type: 'prompt', message: text };
     if (images.length) cmd.images = images;
     if (mode) cmd.streamingBehavior = mode;
@@ -245,8 +264,88 @@ function ChatScreen({ workerId, path, cwd }) {
     // 无论成功与否都收起：失败通常意味着该对话框已在别处作答或已超时
     update((s) => removeDialog(s, body.id));
   };
-  const compact = () =>
-    rpc(workerId, { type: 'compact' }).catch((e) => toast('压缩失败：' + e.message, 'error'));
+  const compact = (customInstructions) =>
+    rpc(workerId, { type: 'compact', ...(customInstructions ? { customInstructions } : {}) }).catch((e) =>
+      toast('压缩失败：' + e.message, 'error'),
+    );
+  const copyLast = async () => {
+    try {
+      const d = await rpc(workerId, { type: 'get_last_assistant_text' });
+      if (!d?.text) return toast('还没有可复制的回复', 'warning');
+      await copyText(d.text);
+      toast('已复制最后一条回复');
+    } catch (e) {
+      toast('复制失败：' + e.message, 'error');
+    }
+  };
+  const reloadHost = async () => {
+    try {
+      await api.reload(workerId);
+      toast('正在重新加载 Pi…');
+    } catch (e) {
+      toast('重新加载失败：' + e.message, 'error');
+    }
+  };
+  const newSession = () => navigate('/chat', { cwd: dir, new: '1' });
+  const submitAsk = async (body) => {
+    try {
+      await api.ask(workerId, body);
+      update((x) => removeAsk(x, body.toolCallId));
+      toast(body.cancel ? '已拒绝回答' : '已提交回答');
+    } catch (e) {
+      toast('提交失败：' + e.message, 'error');
+    }
+  };
+  // 网页实现的内置命令（/model、/compact 等），见 chat/commands.js
+  const builtin = async ({ name, args }) => {
+    const s0 = stateRef.current;
+    switch (name) {
+      case 'model': {
+        if (args) {
+          const { models } = await api.models(workerId);
+          const m = matchModel(models, args);
+          if (m) {
+            await rpc(workerId, { type: 'set_model', provider: m.provider, modelId: m.id });
+            const st = await rpc(workerId, { type: 'get_state' });
+            update((x) => ({ ...x, session: { ...x.session, ...st } }));
+            toast('已切换到 ' + modelLabel(m));
+            return;
+          }
+        }
+        setModelQuery(args);
+        setSheet('model');
+        return;
+      }
+      case 'thinking': {
+        const level = args.toLowerCase();
+        if (!level) return setSheet('model');
+        if (!THINKING_LEVELS.includes(level)) throw new Error('未知的思考强度：' + args);
+        await rpc(workerId, { type: 'set_thinking_level', level });
+        update((x) => ({ ...x, session: { ...x.session, thinkingLevel: level } }));
+        toast('思考强度：' + level);
+        return;
+      }
+      case 'name':
+        if (!args) return setSheet('rename');
+        await rpc(workerId, { type: 'set_session_name', name: args });
+        return;
+      case 'compact':
+        if (s0.isRunning) throw new Error('运行中不能压缩');
+        compact(args);
+        toast('正在压缩上下文…');
+        return;
+      case 'session':
+        return setSheet('stats');
+      case 'copy':
+        return copyLast();
+      case 'new':
+        return newSession();
+      case 'resume':
+        return navigate('/dir', { cwd: dir });
+      case 'reload':
+        return reloadHost();
+    }
+  };
   const getCommands = () =>
     rpc(workerId, { type: 'get_commands' }).then((d) =>
       (d?.commands || [])
@@ -257,7 +356,10 @@ function ChatScreen({ workerId, path, cwd }) {
   // ---- 派生 ----
   const s = state;
   const dir = s.cwd || cwd;
-  const locked = !!s.exited || s.externallyModified || conn === 'gone';
+  const locked = !!s.exited || s.externallyModified || conn === 'gone' || !!s.detached;
+  const onTerminal = s.host?.kind === 'terminal';
+  const ask = !s.detached && s.asks.find((a) => !hiddenAsks.has(a.toolCallId));
+  const hiddenAskCount = s.asks.filter((a) => hiddenAsks.has(a.toolCallId)).length;
   const statusParts = [];
   if (s.retry) statusParts.push(`第 ${s.retry.attempt}/${s.retry.maxAttempts} 次重试：${s.retry.errorMessage || ''}`);
   if (s.compaction) statusParts.push('正在压缩上下文…');
@@ -278,6 +380,15 @@ function ChatScreen({ workerId, path, cwd }) {
         </button>
       </div>
       <div class="bar-actions">
+        ${onTerminal
+          ? html`<button
+              class="host-chip"
+              onClick=${() => toast(`这个会话正由电脑终端里的 pi 运行（pid ${s.host.pid}），两边的输入会实时同步。`)}
+              aria-label="会话运行在电脑终端"
+            >
+              <${Icon} name="monitor" size=${14} /><span>终端</span>
+            </button>`
+          : null}
         <span class=${'conn conn-' + conn} title=${connText(conn)} role="status" aria-label=${connText(conn)}>
           <span class="conn-dot"></span><span class="conn-text">${conn === 'live' ? '' : connText(conn)}</span>
         </span>
@@ -321,7 +432,35 @@ function ChatScreen({ workerId, path, cwd }) {
             <button class="btn primary" disabled=${reopening} onClick=${() => reopen({ reload: true })}>重新加载</button>
           </div>`
         : null}
-      ${conn === 'gone' && !s.exited
+      ${s.detached
+        ? html`<div class="banner banner-info">
+            <div><span class="spinner small"></span> ${detachedText(s.detached.reason)}</div>
+            ${reopenFailed && !reopening ? html`<button class="btn primary" onClick=${() => reopen()}>重试</button>` : null}
+          </div>`
+        : null}
+      ${s.takeover && !s.detached
+        ? html`<div class="banner banner-warn">
+            <div>
+              电脑终端（pid ${s.takeover.pid}）想接手这个会话，${s.dialogs.length ? '回答完对话框后' : '这一轮结束后'}自动交接，
+              之后两边仍会同步显示。
+            </div>
+            ${s.isRunning ? html`<button class="btn" onClick=${abort}>中断并交给电脑</button>` : null}
+          </div>`
+        : null}
+      ${onTerminal && s.hostPrompt && !s.asks.length && !s.detached
+        ? html`<div class="banner banner-warn">
+            <div>
+              电脑上有对话框在等待作答${s.hostPrompt.title ? '：' + s.hostPrompt.title : ''}。这类对话框只能在电脑上操作。
+            </div>
+          </div>`
+        : null}
+      ${hiddenAskCount && !ask
+        ? html`<div class="banner banner-info">
+            <div>电脑终端在等你回答 ${hiddenAskCount} 组问题。</div>
+            <button class="btn primary" onClick=${() => setHiddenAsks(new Set())}>回答</button>
+          </div>`
+        : null}
+      ${conn === 'gone' && !s.exited && !s.detached
         ? html`<div class="banner banner-warn">
             <div>${reopening ? '正在重新打开会话…' : '会话进程已不存在（可能因空闲被回收）。'}</div>
             ${s.sessionFile || path
@@ -339,13 +478,13 @@ function ChatScreen({ workerId, path, cwd }) {
       ${queued.length
         ? html`<div class="queue">
             ${queued.map(([kind, t], i) => html`<div key=${i} class="queue-item"><span class="badge">${kind}</span>${t}</div>`)}
-            <button class="link-btn" onClick=${clearQueue}>撤回到输入框</button>
+            ${onTerminal ? null : html`<button class="link-btn" onClick=${clearQueue}>撤回到输入框</button>`}
           </div>`
         : null}
       <${Composer}
         draftKey=${path || workerId}
         disabled=${locked || !s.ready}
-        disabledReason=${s.exited ? 'Pi 进程已退出' : s.externallyModified ? '会话被外部修改，输入已停用' : conn === 'gone' ? '会话进程已不存在' : '正在连接…'}
+        disabledReason=${s.detached ? '正在切换…' : s.exited ? 'Pi 进程已退出' : s.externallyModified ? '会话被外部修改，输入已停用' : conn === 'gone' ? '会话进程已不存在' : '正在连接…'}
         isRunning=${s.isRunning}
         supportsImages=${s.session.model ? !!s.session.model.input?.includes('image') : undefined}
         inject=${inject}
@@ -356,6 +495,15 @@ function ChatScreen({ workerId, path, cwd }) {
       ${widgetsBelow.map(([k, w]) => html`<pre key=${k} class="widget">${w.widgetLines.join('\n')}</pre>`)}
     </footer>
 
+    ${ask && !dialog && !sheet
+      ? html`<${AskSheet}
+          key=${ask.toolCallId}
+          ask=${ask}
+          more=${s.asks.length - 1}
+          onSubmit=${submitAsk}
+          onHide=${() => setHiddenAsks(new Set([...hiddenAsks, ask.toolCallId]))}
+        />`
+      : null}
     ${dialog
       ? html`<${ExtensionDialog}
           key=${dialog.id}
@@ -370,7 +518,8 @@ function ChatScreen({ workerId, path, cwd }) {
       ? html`<${ModelSheet}
           workerId=${workerId}
           session=${s.session}
-          onClose=${() => setSheet(null)}
+          initialQuery=${modelQuery}
+          onClose=${() => (setSheet(null), setModelQuery(''))}
           onChanged=${(st) => update((x) => ({ ...x, session: { ...x.session, ...st } }))}
         />`
       : null}
@@ -379,8 +528,11 @@ function ChatScreen({ workerId, path, cwd }) {
           state=${s}
           onClose=${() => setSheet(null)}
           onRename=${() => setSheet('rename')}
-          onCompact=${compact}
+          onCompact=${() => compact()}
           onStats=${() => setSheet('stats')}
+          onCopy=${copyLast}
+          onNew=${newSession}
+          onReload=${reloadHost}
           onReconnect=${() => streamRef.current?.restart()}
         />`
       : null}
@@ -389,6 +541,17 @@ function ChatScreen({ workerId, path, cwd }) {
       : null}
     ${sheet === 'stats' ? html`<${StatsSheet} workerId=${workerId} onClose=${() => setSheet(null)} />` : null}
   </section>`;
+}
+
+function detachedText(reason) {
+  return (
+    {
+      handover: '电脑终端接手了这个会话，正在重新连接…',
+      terminal_closed: '电脑终端已退出，正在改由后台进程继续…',
+      terminal_switched: '电脑终端切换到了别的会话，这里改由后台进程继续…',
+      reload: '正在重新加载 Pi…',
+    }[reason] || '正在重新连接会话…'
+  );
 }
 
 function connText(c) {

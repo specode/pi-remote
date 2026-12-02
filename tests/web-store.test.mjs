@@ -240,3 +240,77 @@ test('工具结果索引与文本提取', () => {
     'a\nb',
   );
 });
+
+test('终端宿主：快照里的宿主、问卷、待作答提示；问卷开关与模型变化', () => {
+  let s = S.fromSnapshot(
+    snapshot({
+      host: { kind: 'terminal', pid: 42 },
+      asks: [{ toolCallId: 'c1', questions: [{ question: 'q' }] }, { bad: true }],
+      hostPrompt: { kind: 'select', title: '确认' },
+    }),
+  );
+  assert.deepEqual(s.host, { kind: 'terminal', pid: 42 });
+  assert.equal(s.asks.length, 1);
+  assert.equal(s.hostPrompt.title, '确认');
+  s = S.applyRpc(s, { type: 'ask_prompt', toolCallId: 'c2', questions: [] });
+  s = S.applyRpc(s, { type: 'ask_closed', toolCallId: 'c1' });
+  assert.deepEqual(s.asks.map((a) => a.toolCallId), ['c2']);
+  s = S.applyRpc(s, { type: 'host_prompt', active: false });
+  assert.equal(s.hostPrompt, null);
+  s = S.applyRpc(s, { type: 'model_changed', model: { id: 'm2' } });
+  assert.equal(s.session.model.id, 'm2');
+  assert.deepEqual(S.fromSnapshot(snapshot()).host, { kind: 'worker' });
+});
+
+test('宿主离开：detached 后忽略随后的 exited；takeover 设置与清除', () => {
+  let s = S.fromSnapshot(snapshot({ isRunning: true }));
+  s = S.applyWorker(s, { type: 'takeover', takeover: { pid: 7 } });
+  assert.equal(s.takeover.pid, 7);
+  s = S.applyWorker(s, { type: 'takeover', takeover: null });
+  assert.equal(s.takeover, null);
+  s = S.applyWorker(s, { type: 'detached', reason: 'handover' });
+  assert.deepEqual(s.detached, { reason: 'handover' });
+  assert.equal(s.isRunning, false);
+  s = S.applyWorker(s, { type: 'exited', code: 0 });
+  assert.equal(s.exited, null);
+});
+
+test('斜杠命令：内置命令由网页处理，终端专用命令拦下，其他照常发送', async () => {
+  const C = await import(new URL('../web/app/chat/commands.js', import.meta.url));
+  assert.deepEqual(C.classifyInput('/model  gpt 5 '), { kind: 'builtin', name: 'model', args: 'gpt 5' });
+  assert.deepEqual(C.classifyInput('/tree'), { kind: 'terminal', name: 'tree', args: '' });
+  assert.equal(C.classifyInput('/fast'), null);
+  assert.equal(C.classifyInput('/skill:review x'), null);
+  assert.equal(C.classifyInput('/copy', [{}]), null, '带图片时不当作命令');
+  assert.equal(C.classifyInput('// 注释'), null);
+  assert.equal(C.classifyInput('看看 /model'), null);
+  const models = [
+    { provider: 'a', id: 'gpt-6', name: 'GPT 6' },
+    { provider: 'b', id: 'gpt-6-mini', name: 'GPT 6 mini' },
+    { provider: 'c', id: 'opus', name: 'Opus' },
+  ];
+  assert.equal(C.matchModel(models, 'gpt-6').provider, 'a');
+  assert.equal(C.matchModel(models, 'a/gpt-6').id, 'gpt-6');
+  assert.equal(C.matchModel(models, 'OPU').id, 'opus');
+  assert.equal(C.matchModel(models, 'gpt'), null, '有歧义时不猜');
+  const list = C.completionList([{ name: 'fast', source: 'extension' }, { name: 'model', source: 'extension' }], 'm');
+  assert.equal(list[0].name, 'model');
+  assert.equal(list.filter((c) => c.name === 'model').length, 1);
+  assert.ok(C.completionList([{ name: 'fast' }], '').some((c) => c.name === 'fast'));
+});
+
+test('问卷回答：单选、多选、自己输入；未答完返回 null', async () => {
+  const { buildAnswers } = await import(new URL('../web/app/chat/ask-answers.js', import.meta.url));
+  const qs = [{ multiSelect: false }, { multiSelect: true }];
+  assert.equal(buildAnswers(qs, [{ options: [1] }, { options: [] }]), null);
+  assert.deepEqual(buildAnswers(qs, [{ options: [1] }, { options: [2, 0], text: ' 另外 ' }]), [
+    { questionIndex: 0, optionIndexes: [1] },
+    { questionIndex: 1, optionIndexes: [0, 2], text: '另外' },
+  ]);
+  assert.deepEqual(buildAnswers(qs.slice(0, 1), [{ options: [1], text: '自己写', custom: true }]), [
+    { questionIndex: 0, text: '自己写' },
+  ]);
+  assert.deepEqual(buildAnswers(qs.slice(0, 1), [{ options: [1], text: '旧草稿', custom: false }]), [
+    { questionIndex: 0, optionIndexes: [1] },
+  ]);
+});

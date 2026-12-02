@@ -6,6 +6,7 @@ import { Sessions } from './sessions/index.ts';
 import { Pool } from './workers/index.ts';
 import { httpService } from './http/index.ts';
 import { listenAll } from './listen.ts';
+import { BridgeServer } from './bridge/index.ts';
 
 async function main() {
   const home = homedir(),
@@ -58,11 +59,13 @@ async function main() {
   const sessions = new Sessions(join(home, '.pi/agent/sessions'), c.browseRoot);
   const pool = new Pool({ executable: c.piExecutable, idleMs: c.idleMinutes * 60000 });
   const server = httpService(sessions, pool, join(import.meta.dirname, '../web'), c);
+  const bridge = new BridgeServer(pool);
   let stopping = false;
   const stop = async () => {
     if (stopping) return;
     stopping = true;
     listeners.close();
+    await bridge.close();
     await pool.close();
   };
   const listeners = listenAll(server, c, async () => {
@@ -71,6 +74,11 @@ async function main() {
   });
   process.once('SIGINT', stop);
   process.once('SIGTERM', stop);
+  try {
+    if (!(await bridge.listen())) console.log(`警告：${bridge.path} 已被另一个 pi-remote 占用，终端桥接未启用。`);
+  } catch (e) {
+    console.log('警告：终端桥接未启用：' + e.message);
+  }
   if (c.extraListen.length && c.listen !== 'all')
     console.log(`警告：额外监听 ${c.extraListen.join('、')}，这些网络上的任何设备都能无鉴权访问。`);
   if (c.listen === 'all') console.log('警告：监听全部网卡，同一局域网内的任何设备都能无鉴权访问。');
@@ -81,9 +89,11 @@ if (import.meta.main) {
   const run =
     cmd === 'service'
       ? import('./service/index.ts').then((m) => m.service(rest))
-      : cmd
-        ? Promise.reject(Error('用法：pi-remote [service <install|uninstall|status>]'))
-        : main();
+      : cmd === 'extension'
+        ? import('./bridge/install.ts').then((m) => m.extension(rest))
+        : cmd
+          ? Promise.reject(Error('用法：pi-remote [service <install|uninstall|status> | extension <install|uninstall|status>]'))
+          : main();
   run.catch((e) => {
     console.error(e.message);
     process.exitCode = 1;

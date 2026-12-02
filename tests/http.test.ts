@@ -278,3 +278,24 @@ test(
     s4.close();
   },
 );
+
+test('reload 与 ask 接口：后台进程重新加载前通知页面；问卷回答只对终端宿主开放', async (t) => {
+  const { file, port, call } = await app(t, false);
+  const id = (await call('/api/sessions/open', { body: { path: file } })).data.workerId;
+  const sse = await connect(port, `/api/workers/${id}/events`);
+  t.after(() => sse.close());
+  const snap = await sse.next();
+  assert.deepEqual(snap.data.host, { kind: 'worker' });
+  assert.deepEqual(snap.data.asks, []);
+  const ask = await call(`/api/workers/${id}/ask`, { body: { toolCallId: 'x', answers: [] } });
+  assert.equal(ask.status, 409);
+  assert.equal((await call(`/api/workers/${id}/command`, { body: { type: 'get_last_assistant_text' } })).status, 200);
+  assert.equal((await call(`/api/workers/${id}/command`, { body: { type: 'reload' } })).status, 403, 'reload 只走专用接口');
+  assert.deepEqual((await call(`/api/workers/${id}/reload`, { body: {} })).data, { ok: true });
+  let e;
+  do e = await sse.next();
+  while (e.event !== 'worker');
+  assert.deepEqual(e.data, { type: 'detached', reason: 'reload' });
+  const again = (await call('/api/sessions/open', { body: { path: file } })).data.workerId;
+  assert.notEqual(again, id);
+});

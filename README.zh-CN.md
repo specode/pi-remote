@@ -2,7 +2,7 @@
 
 [English](./README.md) | [简体中文](./README.zh-CN.md)
 
-在手机浏览器里经 Tailscale 使用本机的 [Pi](https://github.com/earendil-works/pi)：选目录、看会话、恢复或新建、对话。一份会话共用一个 `pi --mode rpc` 子进程；关闭页面不会中止运行。服务端只读扫描 `~/.pi/agent/sessions`，历史和写入都交给 Pi；不安装扩展、不链接 SDK、不读取凭据。
+在手机浏览器里经 Tailscale 使用本机的 [Pi](https://github.com/earendil-works/pi)：选目录、看会话、恢复或新建、对话。一份会话共用一个 `pi --mode rpc` 子进程；关闭页面不会中止运行。服务端只读扫描 `~/.pi/agent/sessions`，历史和写入都交给 Pi；不链接 SDK、不读取凭据。可选的桥接扩展让电脑终端里的 `pi` 与手机实时共用同一个会话（见下文）。
 
 ## 本机启动
 
@@ -30,6 +30,31 @@ node --test               # 离线测试；所有子进程都是 fake-pi
 - plist 记录的是仓库的绝对路径，移动仓库后要重新 `install`。安装时若设置了 `PI_REMOTE_CONFIG`，其绝对路径也会写入。
 - 服务停止或重启时，正在运行的 Pi 子进程会一并结束。手动启动的实例占着同一端口时，服务会启动失败并反复重试。
 - Mac 睡眠后无法访问，这需要在系统设置里另行处理。
+
+## 电脑终端协同（可选）
+
+装上桥接扩展后，终端里的 `pi` 与手机共用同一个会话，两边的输入和逐字输出实时同步，不用刷新：
+
+```sh
+./bin/pi-remote extension install    # 在 ~/.pi/agent/extensions/ 下建一个指向 extension/ 的链接
+./bin/pi-remote extension status
+./bin/pi-remote extension uninstall
+```
+
+已在运行的 `pi` 执行 `/reload` 后生效。扩展只建符号链接，不改 Pi 的 `settings.json`；pi-remote 没运行时它只是每 3 秒尝试连一次本机 socket（`~/.config/pi-remote/bridge.sock`，可用 `PI_REMOTE_SOCKET` 改），不影响终端。
+
+一个会话同一时间只由一个 Pi 进程写入：
+
+- **终端开着这个会话**：手机直接附着到终端，能看、能发消息、排队、中断、切模型和思考强度、压缩、重命名，也能回答终端里 `ask_user_question` 的问卷（先提交的一端生效）。会话列表标「电脑终端」，对话顶栏显示「终端」。
+- **手机先开着（后台进程），终端再打开**（`pi -c`、`--session`、`/resume`）：后台进程空闲就立即交给终端；正在运行则终端暂停输入、显示原因，本轮结束后自动交接并载入手机端的新内容。手机上可以点「中断并交给电脑」。
+- **终端退出或换到别的会话**：手机自动改由后台进程继续。
+- **同一会话开了两个终端**：后开的暂停输入，先开的那个关闭后自动接手。
+
+终端底栏的 `📱` 表示已协同，`📱 2` 表示有两个页面在看。`/remote` 查看状态，`/remote off` 让本终端脱离协同，`/remote on` 恢复。
+
+手机输入框支持 Pi 的常用内置命令：`/model [名称]`、`/thinking [级别]`、`/name [名称]`、`/compact [说明]`、`/session`、`/copy`、`/new`、`/resume`、`/reload`。`/settings`、`/login`、`/tree`、`/fork`、`/export` 等只能在电脑终端使用，网页会拦下并保留输入。扩展命令、技能和提示模板照常发给 Pi。
+
+限制：终端里其他扩展弹出的选择/确认/输入框和自定义界面只在电脑上显示（手机会提示有对话框在等待）；终端里的排队消息不能从手机撤回；自动重试进度不显示。设计细节见 [DESIGN.md](./DESIGN.md) 第 13 节。
 
 ## 可选配置
 
@@ -83,9 +108,10 @@ tailscale serve status
 
 ## 并存与限制
 
-- 同一会话别同时在 CLI 和网页写。服务轮询文件的 inode、大小和修改时间，检测**空闲期**的外部改动并阻止新写命令；重新打开后加载磁盘历史。最近 30 秒改动且没有活跃 Worker 的文件也会在列表提示。不是文件锁，无法可靠区分运行期间的并发写入。
+- 没装桥接扩展时，同一会话别同时在 CLI 和网页写。服务轮询文件的 inode、大小和修改时间，检测**空闲期**的外部改动并阻止新写命令；重新打开后加载磁盘历史。最近 30 秒改动且没有活跃 Worker 的文件也会在列表提示。不是文件锁，无法可靠区分运行期间的并发写入。装了扩展的终端由上节的交接机制保证只有一个写入方。
 - SSE 每次连接先发送 `snapshot`，随后每 15 秒发送具名心跳 `event: ping`（`data: {}`）。不订阅 `ping` 不影响实时事件。
 - 快照中的 `dialogDeadlines` 按对话框 ID 给出 ISO 8601 截止时间，只含带 `timeout` 的未作答对话框，重连不会重置倒计时。`runningTools` 按 `toolCallId` 列出已开始但未结束的工具；每项包含 `toolName`、`args` 和最近一次更新的 `partialResult`（尚无更新时为 `null`）。两个字段没有条目时均为 `{}`。
+- 快照还包含 `host`（`{kind: "worker"}` 或 `{kind: "terminal", pid}`）、`asks`（终端里打开的问卷）、`hostPrompt`（终端里只能在电脑作答的对话框）和 `takeover`（有终端在等后台进程空闲后接手）。`worker` 事件新增 `detached`（宿主离开，`reason` 为 `handover`、`reload`、`terminal_switched`、`terminal_closed`，页面应重新打开会话）和 `takeover`。
 - RPC 事件保留 Pi 原格式（含毫秒时间戳）；服务生成的日期为 ISO 8601。`worker.dialog_resolved`（`event: worker`，`data: {"type":"dialog_resolved","id":"…"}`）通知其他标签页关闭已作答 / 超时的弹框。
 - 图片和命令使用 JSON，请求体上限 16 MiB。冷启动和大历史首次加载可能有短暂等待；不预热 Pi，不会自动注册后台自启。
 

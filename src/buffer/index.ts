@@ -12,6 +12,12 @@ export class EventBuffer {
   widgets = new Map<string, R>();
   externallyModified = false;
   exited: R | null = null;
+  /** 终端里打开着的 ask_user_question 问卷：toolCallId -> 问题。 */
+  asks = new Map<string, R>();
+  /** 终端正在等用户在电脑上作答的其他对话框（只能在电脑上操作）。 */
+  hostPrompt: R | null = null;
+  /** 有终端在等这个 Worker 空闲后接手。 */
+  takeover: R | null = null;
 
   accept(e: R) {
     switch (e.type) {
@@ -34,6 +40,18 @@ export class EventBuffer {
         break;
       case 'thinking_level_changed':
         this.state.thinkingLevel = e.level;
+        break;
+      case 'model_changed':
+        this.state.model = e.model;
+        break;
+      case 'ask_prompt':
+        if (typeof e.toolCallId === 'string') this.asks.set(e.toolCallId, { toolCallId: e.toolCallId, questions: e.questions });
+        break;
+      case 'ask_closed':
+        this.asks.delete(e.toolCallId);
+        break;
+      case 'host_prompt':
+        this.hostPrompt = e.active ? { kind: e.kind, title: e.title } : null;
         break;
       case 'queue_update':
         this.state.pendingMessageCount = e.steering.length + e.followUp.length;
@@ -118,9 +136,10 @@ export class EventBuffer {
       }
   }
 
-  snapshot(workerId: string, cwd: string) {
+  snapshot(workerId: string, cwd: string, host: R = {}) {
     this.prune();
     return {
+      host,
       workerId,
       cwd,
       sessionFile: this.state.sessionFile ?? null,
@@ -138,6 +157,9 @@ export class EventBuffer {
       widgets: Object.fromEntries(this.widgets),
       exited: this.exited,
       externallyModified: this.externallyModified,
+      asks: [...this.asks.values()],
+      hostPrompt: this.hostPrompt,
+      takeover: this.takeover,
     };
   }
 }

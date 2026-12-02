@@ -76,3 +76,20 @@ export function load(key, fallback = null) {
     return fallback;
   }
 }
+
+// 复制文本。经 http 访问（非安全上下文）时没有 Clipboard API，退回 execCommand。
+export async function copyText(text) {
+  try {
+    if (navigator.clipboard && isSecureContext) return await navigator.clipboard.writeText(text);
+  } catch {}
+  const ta = document.createElement('textarea');
+  ta.value = text;
+  ta.setAttribute('readonly', '');
+  ta.style.cssText = 'position:fixed;top:0;left:0;opacity:0';
+  document.body.appendChild(ta);
+  ta.select();
+  ta.setSelectionRange(0, text.length);
+  const ok = document.execCommand('copy');
+  ta.remove();
+  if (!ok) throw new Error('浏览器不允许复制');
+}

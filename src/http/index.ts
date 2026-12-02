@@ -6,7 +6,7 @@ import { pipeline } from 'node:stream/promises';
 import { extname, join } from 'node:path';
 import { Sessions } from '../sessions/index.ts';
 import { Catalog } from '../workers/catalog.ts';
-import { Pool, Worker } from '../workers/index.ts';
+import { Pool, type Host } from '../workers/index.ts';
 import { HttpError, inside, type RecordData as R } from '../shared.ts';
 
 export type Access = { hostname: string; requireIdentity: boolean; login: string; directHosts?: string[] };
@@ -65,7 +65,7 @@ async function body(req: IncomingMessage): Promise<R> {
   if (!data || typeof data !== 'object' || Array.isArray(data)) throw new HttpError(400, '需要 JSON 对象');
   return data;
 }
-function events(w: Worker, res: ServerResponse) {
+function events(w: Host, res: ServerResponse) {
   res.writeHead(200, {
     'Content-Type': 'text/event-stream; charset=utf-8',
     'Cache-Control': 'no-store, no-transform',
@@ -83,19 +83,18 @@ function events(w: Worker, res: ServerResponse) {
   };
   const send = (type: string, data: R) => write(`event: ${type}\ndata: ${JSON.stringify(data)}\n\n`);
   w.inspectFile();
-  send('snapshot', w.buf.snapshot(w.id, w.cwd));
+  send('snapshot', w.buf.snapshot(w.id, w.cwd, w.info()));
   initialBacklog = res.writableLength;
   res.once('drain', () => {
     initialBacklog = 0;
   });
   w.on('wire', send);
-  w.clients++;
+  w.attachClient();
   const timer = setInterval(() => send('ping', {}), 15000);
   res.once('close', () => {
     clearInterval(timer);
     w.off('wire', send);
-    w.clients--;
-    w.idleSince = Date.now();
+    w.detachClient();
   });
 }
 const mime: Record<string, string> = {
@@ -170,15 +169,17 @@ export function httpService(sessions: Sessions, pool: Pool, web: string, cfg: Ac
       }
       if (route === 'POST /api/sessions/open')
         return json(res, 200, { workerId: (await catalog.open(await body(req))).id });
-      const match = path.match(/^\/api\/workers\/([^/]+)\/(events|command|ui-response|models)$/);
+      const match = path.match(/^\/api\/workers\/([^/]+)\/(events|command|ui-response|models|ask|reload)$/);
       if (match) {
         const w = pool.get(match[1]);
         if (match[2] === 'events' && req.method === 'GET') return events(w, res);
         if (match[2] === 'models' && req.method === 'GET') return json(res, 200, await w.modelChoices());
-        if (['command', 'ui-response'].includes(match[2]) && req.method === 'POST') {
+        if (['command', 'ui-response', 'ask', 'reload'].includes(match[2]) && req.method === 'POST') {
           const b = await body(req);
           if (match[2] === 'command') return json(res, 200, await w.command(b));
-          await w.answer(b);
+          if (match[2] === 'ask') await w.askAnswer(b);
+          else if (match[2] === 'reload') await w.reload();
+          else await w.answer(b);
           return json(res, 200, { ok: true });
         }
       }

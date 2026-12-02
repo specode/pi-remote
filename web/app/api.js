@@ -46,6 +46,10 @@ export const api = {
   command: (workerId, cmd) => request('POST', `/api/workers/${encodeURIComponent(workerId)}/command`, cmd),
   uiResponse: (workerId, body) =>
     request('POST', `/api/workers/${encodeURIComponent(workerId)}/ui-response`, body),
+  // 回答电脑终端里的 ask_user_question 问卷
+  ask: (workerId, body) => request('POST', `/api/workers/${encodeURIComponent(workerId)}/ask`, body),
+  // 让 Pi 重新加载扩展等资源；完成后会收到 detached 事件，页面随之重新打开
+  reload: (workerId) => request('POST', `/api/workers/${encodeURIComponent(workerId)}/reload`, {}),
 };
 
 // 发送命令并要求 success:true，返回 data

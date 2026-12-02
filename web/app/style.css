@@ -1202,3 +1202,64 @@ pre.widget {
     max-height: 75%;
   }
 }
+
+/* 电脑终端协同 */
+.host-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  white-space: nowrap;
+}
+.badge-term {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.banner-info {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.banner-info .spinner {
+  vertical-align: -2px;
+  margin-right: 4px;
+}
+.ask-sheet {
+  max-height: 90%;
+}
+.ask-q {
+  border: 0;
+  margin: 0 0 14px;
+  padding: 0;
+  min-width: 0;
+}
+.ask-q legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+  padding: 0;
+}
+.ask-text {
+  font-weight: 600;
+  white-space: pre-wrap;
+}
+.ask-custom.on {
+  border-color: var(--accent);
+}
+.ask-note {
+  margin-bottom: 12px;
+}
+.ask-note summary {
+  cursor: pointer;
+  color: var(--fg-muted);
+  font-size: 13px;
+  margin-bottom: 6px;
+}
+.ask-note .input {
+  width: 100%;
+}
