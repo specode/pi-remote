@@ -56,6 +56,7 @@ Optional. Create `~/.config/pi-remote/config.json`, or point `PI_REMOTE_CONFIG` 
   "port": 8787,
   "listen": "tailscale",
   "hostname": "",
+  "extraListen": [],
   "requireIdentity": false,
   "login": "",
   "browseRoot": "~/Code",
@@ -67,6 +68,7 @@ Optional. Create `~/.config/pi-remote/config.json`, or point `PI_REMOTE_CONFIG` 
 | Key | Meaning |
 |---|---|
 | `listen` | `"tailscale"`: loopback plus this machine's Tailscale IPv4 address, read at startup. `"loopback"`: `127.0.0.1` only, for use behind `tailscale serve`. `"all"`: `0.0.0.0`. |
+| `extraListen` | Extra IPv4 addresses of this machine to listen on, in addition to `listen`, for example a fixed LAN address `["192.168.1.10"]` so a phone at home can use `http://192.168.1.10:8787` without Tailscale. An address is bound only while the machine has it, checked every 5 seconds until it appears; ignored with `"all"`. Every device on that network can reach the service without authentication. |
 | `hostname` | The machine's tailnet name (`<machine>.<tailnet>.ts.net`). When empty it is read from `tailscale status --json`. |
 | `requireIdentity`, `login` | Only with `"loopback"` behind `tailscale serve`: accept remote requests only when the `Tailscale-User-Login` header equals `login`. |
 | `browseRoot` | Root for browsing and picking new directories. Directories that already have sessions can be opened even outside it. This is not a sandbox for Pi. |

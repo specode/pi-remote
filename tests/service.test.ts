@@ -38,6 +38,30 @@ test('listenAll 在 tailnet 地址晚到时补上监听和 Host', async (t) => {
   assert.equal(asked, before, '就绪后停止轮询');
 });
 
+test('extraListen 只在本机持有该地址时绑定，并放行对应 Host', async (t) => {
+  t.mock.method(console, 'log', () => {});
+  const c = {
+    port: 0,
+    listen: 'loopback',
+    hostname: 'h.x.ts.net',
+    extraListen: ['localhost'],
+    directHosts: undefined as string[] | undefined,
+  };
+  let v4: string[] = [];
+  const l = listenAll(createServer(), c, () => assert.fail('不应致命'), {
+    addresses: () => ({ v4, tailnet: [] }),
+    pollMs: 20,
+  });
+  t.after(() => l.close());
+  await sleep(60);
+  assert.equal(l.servers().length, 1);
+  assert.ok(c.directHosts!.includes('localhost'));
+  v4 = ['localhost'];
+  await sleep(100);
+  assert.equal(l.servers().length, 2);
+  assert.ok(l.servers()[1].listening);
+});
+
 test('listenAll 启动时的监听失败是致命的', async (t) => {
   const busy = createServer().listen(0, '127.0.0.1');
   await new Promise((r) => busy.once('listening', r));

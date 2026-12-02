@@ -273,3 +273,4 @@ POST /api/workers/:id/ui-response   回复扩展对话框
 4. **快照**：M0 实测 `message_update` 只带增量，当前消息由服务端累积；快照另含 `dialogDeadlines`、`runningTools`，心跳为具名 `ping` 事件。
 5. **模型选择**：按 Pi 的自选模型（`enabledModels`）与全部模型分两个视图。为此服务端只读 Pi 的 `settings.json` 与信任记录中的相关字段，这是对"不碰 Pi 的配置"的一处只读例外。
 6. **后台服务**：`pi-remote service install|uninstall|status` 注册用户级 launchd 服务，仍需显式执行。服务经登录 shell 启动以保持与终端一致的环境；因开机时 Tailscale 可能晚于服务就绪，监听改为在 tailnet 地址出现后自动补上（`src/listen.ts`）。
+7. **局域网访问**：`extraListen` 在 `listen` 之外追加监听指定的本机 IPv4 地址（如固定的局域网 IP），比 `"all"` 的范围窄；该网络内无鉴权。

@@ -6,6 +6,7 @@ export type ListenConfig = {
   port: number;
   listen: string;
   hostname: string;
+  extraListen?: string[];
   directHosts?: string[];
 };
 type Deps = { addresses?: typeof localAddresses; askName?: () => string; pollMs?: number };
@@ -67,7 +68,9 @@ export function listenAll(server: Server, c: ListenConfig, onFatal: () => void, 
   };
   const refresh = (first: boolean) => {
     const { v4, tailnet } = addresses();
-    if (!c.hostname && (first || tailnet.length)) {
+    // 额外地址（如固定的局域网 IP）只在本机确实持有时才绑定，开机时网络未就绪也不会失败。
+    const extra = c.listen === 'all' ? [] : (c.extraListen ?? []).filter((a) => v4.includes(a));
+    if (!c.hostname && (first || tailnet.length) && nameTries < 12) {
       c.hostname = askName();
       if (tailnet.length) nameTries++;
     }
@@ -77,11 +80,13 @@ export function listenAll(server: Server, c: ListenConfig, onFatal: () => void, 
         'localhost',
         '127.0.0.1',
         ...(c.listen === 'loopback' ? [] : [...(c.hostname ? [c.hostname] : []), short, ...tailnet]),
-        ...(c.listen === 'all' ? [...v4, osHostname().toLowerCase()] : []),
+        ...(c.listen === 'all' ? [...v4, osHostname().toLowerCase()] : (c.extraListen ?? [])),
       ]),
     ];
     const want =
-      c.listen === 'all' ? ['0.0.0.0'] : c.listen === 'tailscale' ? ['127.0.0.1', ...tailnet] : ['127.0.0.1'];
+      c.listen === 'all'
+        ? ['0.0.0.0']
+        : ['127.0.0.1', ...(c.listen === 'tailscale' ? tailnet : []), ...extra];
     for (const addr of want) if (!servers.has(addr)) bind(addr, !first);
     if (c.listen === 'tailscale' && tailnet.length && !announced) {
       announced = true;
@@ -89,9 +94,14 @@ export function listenAll(server: Server, c: ListenConfig, onFatal: () => void, 
     }
     if (first && c.listen === 'tailscale' && !tailnet.length)
       console.log('未发现 Tailscale 地址，暂时仅监听本机；Tailscale 连上后会自动补上监听。');
+    if (first)
+      for (const a of c.extraListen ?? [])
+        if (c.listen === 'all') console.log(`listen 为 all 时忽略 extraListen：${a}`);
+        else if (!extra.includes(a)) console.log(`本机暂无地址 ${a}，出现后会自动监听。`);
     return (
       tailnet.length > 0 &&
-      (c.listen !== 'tailscale' || tailnet.every((a) => live.has(a))) &&
+      want.every((a) => live.has(a)) &&
+      extra.length === (c.listen === 'all' ? 0 : (c.extraListen ?? []).length) &&
       (!!c.hostname || nameTries >= 12)
     );
   };

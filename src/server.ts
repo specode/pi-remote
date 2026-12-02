@@ -1,5 +1,6 @@
 import { homedir } from 'node:os';
 import { join, isAbsolute } from 'node:path';
+import { isIPv4 } from 'node:net';
 import { readFile } from 'node:fs/promises';
 import { Sessions } from './sessions/index.ts';
 import { Pool } from './workers/index.ts';
@@ -21,6 +22,7 @@ async function main() {
     port: 8787,
     listen: 'tailscale',
     hostname: '',
+    extraListen: [] as string[],
     login: '',
     requireIdentity: false,
     browseRoot: join(home, 'Code'),
@@ -38,6 +40,8 @@ async function main() {
     typeof c.requireIdentity !== 'boolean' ||
     typeof c.hostname !== 'string' ||
     (c.hostname !== '' && !/^(?:[a-z0-9-]+\.)+ts\.net$/.test(c.hostname)) ||
+    !Array.isArray(c.extraListen) ||
+    !c.extraListen.every((a) => typeof a === 'string' && isIPv4(a)) ||
     typeof c.login !== 'string' ||
     !Number.isFinite(c.idleMinutes) ||
     c.idleMinutes <= 0 ||
@@ -67,6 +71,8 @@ async function main() {
   });
   process.once('SIGINT', stop);
   process.once('SIGTERM', stop);
+  if (c.extraListen.length && c.listen !== 'all')
+    console.log(`警告：额外监听 ${c.extraListen.join('、')}，这些网络上的任何设备都能无鉴权访问。`);
   if (c.listen === 'all') console.log('警告：监听全部网卡，同一局域网内的任何设备都能无鉴权访问。');
   if (c.requireIdentity && !c.login) console.log('未指定 login；仅允许本机直连。');
 }

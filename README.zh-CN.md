@@ -40,6 +40,7 @@ node --test               # 离线测试；所有子进程都是 fake-pi
   "port": 8787,
   "listen": "tailscale",
   "hostname": "",
+  "extraListen": [],
   "requireIdentity": false,
   "login": "",
   "browseRoot": "~/Code",
@@ -53,6 +54,7 @@ node --test               # 离线测试；所有子进程都是 fake-pi
   - `"tailscale"`（默认）：回环 + 启动时本机的 Tailscale IPv4 地址。只有 tailnet 内的设备能连，访问者由 Tailscale ACL 控制；流量由 WireGuard 加密，但浏览器看到的是 HTTP。启动时 Tailscale 未连接则先只监听回环，每 5 秒检查一次，地址出现后自动补上监听。
   - `"loopback"`：只监听 `127.0.0.1`，远程访问走下面的 `tailscale serve`（HTTPS）。`requireIdentity: true` 只能在这个模式下使用，因为身份头只有经 Serve 转发才可信。
   - `"all"`：监听 `0.0.0.0`。**ACL 管不到局域网**：同一 Wi-Fi/网段的任何设备都能无鉴权访问，等于能以本机用户执行命令。只在完全可信的网络使用。
+  - `extraListen`：在上述范围之外再监听的本机 IPv4 地址，例如固定的局域网 IP `["192.168.1.10"]`，这样手机不开 Tailscale 也能在家访问 `http://192.168.1.10:8787`。只在本机持有该地址时才绑定（不在该网络或网络晚就绪时每 5 秒检查一次），`"all"` 模式下忽略。**该网络上的任何设备都能无鉴权访问**，与 `"all"` 的区别只是范围限定在这一个地址所在的网络。
   - 任何模式都校验 `Host` 与 `Origin`，只接受本机名、tailnet 域名及本机地址。
 - `browseRoot` 限制目录浏览及新目录选择；已有历史会话的工作目录即使在根之外也可打开。**不是 Pi 的文件访问沙箱**。`piExecutable` 只指定可执行文件，不是 shell 命令。
 - `idleMinutes` 只回收没有浏览器且空闲的 Worker。Pi 和本服务使用默认的会话存储布局；自定义 Pi 会话库不在索引范围内。
