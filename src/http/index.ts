@@ -8,6 +8,7 @@ import { Sessions } from '../sessions/index.ts';
 import { Catalog } from '../workers/catalog.ts';
 import { Pool, type Host } from '../workers/index.ts';
 import { HttpError, inside, type RecordData as R } from '../shared.ts';
+import { Media, MEDIA_PATH, openLocalImage } from '../media/index.ts';
 
 export type Access = { hostname: string; requireIdentity: boolean; login: string; directHosts?: string[] };
 function source(req: IncomingMessage, cfg: Access) {
@@ -65,7 +66,7 @@ async function body(req: IncomingMessage): Promise<R> {
   if (!data || typeof data !== 'object' || Array.isArray(data)) throw new HttpError(400, '需要 JSON 对象');
   return data;
 }
-function events(w: Host, res: ServerResponse) {
+function events(w: Host, res: ServerResponse, media: Media) {
   res.writeHead(200, {
     'Content-Type': 'text/event-stream; charset=utf-8',
     'Cache-Control': 'no-store, no-transform',
@@ -81,9 +82,11 @@ function events(w: Host, res: ServerResponse) {
     } // reconnect with a fresh snapshot instead of buffering forever
     res.write(frame);
   };
-  const send = (type: string, data: R) => write(`event: ${type}\ndata: ${JSON.stringify(data)}\n\n`);
+  // 消息里的 base64 图片换成 /api/media 引用，重连时不再重传历史里的图片
+  const send = (type: string, data: R) =>
+    write(`event: ${type}\ndata: ${JSON.stringify(type === 'rpc' ? media.event(data) : data)}\n\n`);
   w.inspectFile();
-  send('snapshot', w.buf.snapshot(w.id, w.cwd, w.info()));
+  write(`event: snapshot\ndata: ${JSON.stringify(media.externalize(w.buf.snapshot(w.id, w.cwd, w.info())))}\n\n`);
   initialBacklog = res.writableLength;
   res.once('drain', () => {
     initialBacklog = 0;
@@ -131,14 +134,56 @@ async function staticFile(req: IncomingMessage, res: ServerResponse, web: string
     'Content-Type': mime[extname(path)] ?? 'application/octet-stream',
     'Content-Length': html?.length ?? s.size,
     'Cache-Control': 'no-cache',
-    'Content-Security-Policy': `default-src 'self'; script-src ${scriptSrc}; base-uri 'none'; frame-ancestors 'none'; object-src 'none'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; form-action 'none'`,
+    'Content-Security-Policy': `default-src 'self'; script-src ${scriptSrc}; base-uri 'none'; frame-ancestors 'none'; object-src 'none'; img-src 'self' data: blob: https:; style-src 'self' 'unsafe-inline'; form-action 'none'`,
   });
   if (req.method === 'HEAD') res.end();
   else if (html) res.end(html);
   else await pipeline(createReadStream(path), res);
 }
+// 图片响应共用的头：类型取自魔数；直接打开时也在沙箱里，不执行任何内容
+function imageHead(req: IncomingMessage, res: ServerResponse, query: URLSearchParams, h: R) {
+  const name = encodeURIComponent(h.name).replace(/['()*]/g, (c) => '%' + c.charCodeAt(0).toString(16));
+  const fresh = req.headers['if-none-match'] === h.etag;
+  res.writeHead(fresh ? 304 : 200, {
+    ...(fresh ? {} : { 'Content-Type': h.mime, 'Content-Length': h.size }),
+    ETag: h.etag,
+    ...(h.mtime ? { 'Last-Modified': h.mtime.toUTCString() } : {}),
+    'Cache-Control': h.cache,
+    'Content-Security-Policy': "default-src 'none'; sandbox",
+    'Content-Disposition': `${query.get('download') === '1' ? 'attachment' : 'inline'}; filename*=UTF-8''${name}`,
+  });
+  return fresh || req.method === 'HEAD';
+}
+async function localImage(req: IncomingMessage, res: ServerResponse, query: URLSearchParams) {
+  const img = await openLocalImage(query.get('path'));
+  try {
+    // 同一路径的文件可能被重新生成：每次用 ETag 校验，未变化时只回 304
+    if (imageHead(req, res, query, { ...img, cache: 'private, no-cache' })) return void res.end();
+    await pipeline(img.file.createReadStream({ start: 0, end: img.size - 1, autoClose: false }), res);
+  } finally {
+    await img.file.close();
+  }
+}
+function mediaImage(req: IncomingMessage, res: ServerResponse, query: URLSearchParams, media: Media, hash: string) {
+  const found = media.get(hash);
+  if (!found) throw new HttpError(404, '图片已不在打开的会话里，请重新打开会话');
+  const ext = found.mime.slice(6).replace('jpeg', 'jpg');
+  const h = { name: `image-${hash.slice(0, 12)}.${ext}`, mime: found.mime, size: found.bytes.length, etag: `"${hash}"` };
+  // 内容地址：同一 URL 的内容永不变化
+  if (imageHead(req, res, query, { ...h, cache: 'private, max-age=31536000, immutable' })) return void res.end();
+  res.end(found.bytes);
+}
+const fsStatus: Record<string, number> = {
+  ENOENT: 404,
+  ENOTDIR: 404,
+  ELOOP: 404,
+  ENAMETOOLONG: 400,
+  EACCES: 403,
+  EPERM: 403,
+};
 export function httpService(sessions: Sessions, pool: Pool, web: string, cfg: Access) {
   const catalog = new Catalog(sessions, pool);
+  const media = new Media(() => pool.workers.values());
   return createServer(async (req, res) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'no-referrer');
@@ -169,14 +214,21 @@ export function httpService(sessions: Sessions, pool: Pool, web: string, cfg: Ac
       }
       if (route === 'POST /api/sessions/open')
         return json(res, 200, { workerId: (await catalog.open(await body(req))).id });
+      if (route === 'GET /api/image' || route === 'HEAD /api/image') return await localImage(req, res, query);
+      const mediaMatch = path.match(MEDIA_PATH);
+      if (mediaMatch && (req.method === 'GET' || req.method === 'HEAD'))
+        return mediaImage(req, res, query, media, mediaMatch[1]);
       const match = path.match(/^\/api\/workers\/([^/]+)\/(events|command|ui-response|models|ask|reload)$/);
       if (match) {
         const w = pool.get(match[1]);
-        if (match[2] === 'events' && req.method === 'GET') return events(w, res);
+        if (match[2] === 'events' && req.method === 'GET') return events(w, res, media);
         if (match[2] === 'models' && req.method === 'GET') return json(res, 200, await w.modelChoices());
         if (['command', 'ui-response', 'ask', 'reload'].includes(match[2]) && req.method === 'POST') {
           const b = await body(req);
-          if (match[2] === 'command') return json(res, 200, await w.command(b));
+          if (match[2] === 'command') {
+            const r = await w.command(b);
+            return json(res, 200, b.type === 'get_messages' ? media.externalize(r) : r);
+          }
           if (match[2] === 'ask') await w.askAnswer(b);
           else if (match[2] === 'reload') await w.reload();
           else await w.answer(b);
@@ -192,11 +244,7 @@ export function httpService(sessions: Sessions, pool: Pool, web: string, cfg: Ac
         res.destroy();
         return;
       }
-      const status =
-        e instanceof HttpError
-          ? e.status
-          : (({ ENOENT: 404, ENOTDIR: 404, EACCES: 403, EPERM: 403 } as Record<string, number>)[e.code] ??
-            500);
+      const status = e instanceof HttpError ? e.status : (fsStatus[e.code] ?? 500);
       json(res, status, { error: e.message || '服务端错误' });
     }
   });

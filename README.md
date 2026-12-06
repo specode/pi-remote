@@ -111,11 +111,26 @@ Optional. Create `~/.config/pi-remote/config.json`, or point `PI_REMOTE_CONFIG` 
   Use Serve, not Funnel.
 - **`"all"`.** Tailscale ACLs do not cover your local network. Every device on the same Wi-Fi or subnet can reach the service without authentication. Use it only on a network you fully trust.
 
-In every mode the server checks `Host` and `Origin` and accepts only the machine's own names and addresses, which blocks DNS rebinding and cross-site requests from pages open in a local browser. The RPC commands a browser can send are allowlisted (no `bash`, `switch_session` or `export_html`), and the API never serves file contents.
+In every mode the server checks `Host` and `Origin` and accepts only the machine's own names and addresses, which blocks DNS rebinding and cross-site requests from pages open in a local browser. The RPC commands a browser can send are allowlisted (no `bash`, `switch_session` or `export_html`). The only file contents the API serves are images, as described below.
 
 ## Model picker
 
 Tap the model name in the chat header. The picker has two views, like Pi's `/model`: your scoped models (Pi's `enabledModels`, saved by `/scoped-models`) and all available models. Because Pi's RPC does not expose scoped models, the server reads the relevant fields of Pi's `settings.json`, the trust record and a trusted project's `.pi/settings.json` when a worker starts. It never writes them.
+
+## Images
+
+- **Sending.** Pick or paste images in the composer. Large or unusual formats (such as HEIC) are scaled and re-encoded to JPEG before sending. Tap a preview to view it full screen.
+- **Local images in replies.** Markdown images that point to this machine are shown inline: absolute paths, `~/…`, paths relative to the session's working directory, and `file://` URLs. They are loaded through `GET /api/image?path=…`.
+- **Tool results.** Images returned by a tool appear as thumbnails under the tool's one-line summary, even while the card is collapsed, and update while the tool is still running. When a successful tool returns no image but names an image file in a path-like field of its arguments or `details` (for example `savedPaths`), that file is shown too; files that cannot be loaded are silently skipped. Free text in tool output is never scanned for paths.
+- **Remote images.** `https://` images in replies are shown as a placeholder and are requested only after you tap it, so a model cannot leak data through an image URL. `http://` images are shown as a link.
+- **Viewer.** Tap any image to open the in-app viewer: pinch or wheel to zoom, drag to pan, double-tap to zoom in or reset, swipe or use the arrow keys to move between all images in the conversation, and swipe down, press Esc or use the Back button or gesture to close. Save downloads the image; Share uses the Web Share API where the browser allows it (HTTPS or localhost).
+
+How the server limits this:
+
+- `GET /api/image?path=` accepts an absolute path or `~/…` (relative paths are resolved by the page against the session's working directory). It resolves symlinks, serves only regular files up to 32 MiB, and decides the type from the file's magic bytes: PNG, JPEG, GIF or WebP only. Extensions are ignored and SVG is never served. Responses carry an `ETag` and `Cache-Control: private, no-cache`, plus `Content-Security-Policy: sandbox`. The same `Host`/`Origin`/`Sec-Fetch-Site` checks as every other endpoint apply.
+- The path is not restricted to the working directory, because generated images often live in `/tmp` or `~/.pi`, and anyone who can use the service can already run commands as you through Pi. The narrowing is that only image content ever comes out.
+- Snapshots and live events replace base64 image blocks with `{type: "image", mimeType, mediaUrl: "/api/media/<sha256>"}`, so reconnecting does not resend every image in the history (a long session can hold hundreds of MB of them). `GET /api/media/<sha256>` serves an image that is still in an open session, checked by magic bytes and cached as immutable. The `get_messages` command response uses the same form.
+- The page's CSP allows `img-src https:` for tapped remote images. The Markdown sanitiser is the only place that can produce remote image URLs: it strips `srcset`, `background`, `poster` and model-supplied `data-*` attributes, and it never sets `src` on a remote image until you tap it.
 
 ## Limits
 

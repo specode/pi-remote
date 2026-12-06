@@ -488,12 +488,139 @@ textarea.input {
   gap: 6px;
   margin-top: 6px;
 }
-.msg-images img {
-  max-width: 160px;
-  max-height: 160px;
+.msg-images:empty {
+  display: none;
+}
+
+/* 图片框：高度固定，加载前后行高不变；宽度随图片收缩 */
+.img-frame {
+  --frame-h: 160px;
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  vertical-align: top;
+  height: var(--frame-h);
+  min-width: 72px;
+  max-width: 100%;
+  padding: 0;
   border-radius: 8px;
+  overflow: hidden;
+  background: var(--bg-sunk);
+  color: var(--fg-muted);
+  cursor: zoom-in;
+}
+.img-frame img {
   display: block;
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  border-radius: inherit;
+}
+.img-frame.is-loaded {
+  background: transparent;
+}
+.img-frame.is-pending,
+.img-frame.is-loading {
+  min-width: 120px;
+  background: linear-gradient(100deg, var(--bg-sunk) 30%, var(--bg-hover) 50%, var(--bg-sunk) 70%) 0 0 / 300% 100%;
+  animation: shimmer 1.4s linear infinite;
+}
+.img-frame.is-pending img,
+.img-frame.is-loading img {
+  opacity: 0;
+  position: absolute;
+}
+.img-frame.is-error,
+.img-frame.is-remote {
+  min-width: 160px;
+  border: 1px dashed var(--border);
+  cursor: pointer;
+}
+.img-frame.is-error img,
+.img-frame.is-remote img {
+  display: none;
+}
+.img-frame.is-error {
+  color: var(--danger);
+}
+.img-note {
+  display: none;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 8px 12px;
+  font-size: 13px;
+  line-height: 1.35;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.img-note small {
+  font-size: 11.5px;
+  color: var(--fg-muted);
+}
+.is-error .img-note,
+.is-remote .img-note {
+  display: flex;
+}
+.img-frame:hover:not(.is-loaded) {
+  border-color: var(--accent);
+}
+.md .md-img {
+  --frame-h: 240px;
+  /* 独占一行：图片加载后变宽也不会让文字重新换行 */
+  display: flex;
+  width: fit-content;
+  margin: 6px 0;
+}
+.md .md-img.is-loaded {
+  /* 高度固定不变；比框矮的宽图靠上，空余留在下方 */
+  align-items: flex-start;
+}
+.md a .md-img {
+  cursor: pointer;
+}
+/* 远程占位与失败状态不必占满一张图的高度 */
+.md .md-img.is-remote,
+.md .md-img.is-error {
+  height: auto;
+  min-height: 88px;
+}
+.msg-images.in-tool .img-frame {
+  --frame-h: 112px;
+}
+.msg-images.multi .img-frame {
+  --frame-h: 120px;
+  width: var(--frame-h);
+  min-width: 0;
+}
+.msg-images.multi.in-tool .img-frame {
+  --frame-h: 96px;
+}
+.msg-images.multi .img-frame img {
+  width: 100%;
+  height: 100%;
   object-fit: cover;
+}
+.tool-thumbs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 0 10px 8px;
+}
+.tool-thumbs .msg-images {
+  margin-top: 0;
+}
+.tool-thumbs .msg-images:empty,
+.tool-thumbs:has(.msg-images:empty) {
+  display: none;
+}
+@keyframes shimmer {
+  to {
+    background-position: -150% 0;
+  }
 }
 .msg-assistant {
   display: flex;
@@ -622,9 +749,6 @@ pre.code {
 .md td {
   border: 1px solid var(--border);
   padding: 4px 8px;
-}
-.md img {
-  max-width: 100%;
 }
 .md hr {
   border: 0;
@@ -901,7 +1025,12 @@ pre.widget {
   display: block;
   border: 1px solid var(--border);
 }
-.attachment button {
+.attachment-view {
+  display: block;
+  border-radius: 8px;
+  cursor: zoom-in;
+}
+.attachment-remove {
   position: absolute;
   top: -6px;
   right: -6px;
@@ -1016,6 +1145,8 @@ pre.widget {
   }
 }
 @media (prefers-reduced-motion: reduce) {
+  .img-frame,
+  .viewer-img,
   .sheet,
   .sheet-backdrop,
   .spinner,
@@ -1262,4 +1393,125 @@ pre.widget {
 }
 .ask-note .input {
   width: 100%;
+}
+
+/* ---------- 图片查看器 ---------- */
+.viewer {
+  --viewer-dim: 1;
+  --viewer-fade: 0s;
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  color: #fff;
+  overscroll-behavior: contain;
+  animation: fade 0.15s ease-out;
+}
+.viewer-backdrop {
+  position: absolute;
+  inset: 0;
+  background: #000;
+  opacity: var(--viewer-dim);
+  transition: opacity var(--viewer-fade) ease-out;
+}
+.viewer-stage {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.viewer-img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  transform-origin: 50% 50%;
+  will-change: transform;
+  animation: fade 0.18s ease-out;
+}
+.viewer-img.is-loading,
+.viewer-img.is-error {
+  visibility: hidden;
+}
+.viewer-status {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  color: #ddd;
+}
+.viewer-status .spinner {
+  width: 28px;
+  height: 28px;
+}
+.viewer-bar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: calc(var(--safe-top) + 6px) calc(var(--safe-right) + 8px) 18px calc(var(--safe-left) + 8px);
+  background: linear-gradient(rgba(0, 0, 0, 0.55), transparent);
+  transition: opacity 0.18s;
+}
+.viewer-count {
+  flex: 1;
+  text-align: center;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.viewer-btn,
+.viewer-nav {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  color: #fff;
+}
+.viewer-btn:hover:not(:disabled),
+.viewer-nav:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+.viewer-nav {
+  position: absolute;
+  top: 50%;
+  margin-top: -22px;
+  background: rgba(0, 0, 0, 0.35);
+  transition: opacity 0.18s;
+}
+.viewer-nav.prev {
+  left: calc(var(--safe-left) + 8px);
+}
+.viewer-nav.next {
+  right: calc(var(--safe-right) + 8px);
+}
+.viewer-caption {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 24px calc(var(--safe-right) + 16px) calc(var(--safe-bottom) + 14px) calc(var(--safe-left) + 16px);
+  background: linear-gradient(transparent, rgba(0, 0, 0, 0.6));
+  font-size: 14px;
+  text-align: center;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+  transition: opacity 0.18s;
+}
+.viewer.chrome-hidden .viewer-bar,
+.viewer.chrome-hidden .viewer-nav,
+.viewer.chrome-hidden .viewer-caption {
+  opacity: 0;
+  pointer-events: none;
+}
+.viewer :focus-visible {
+  outline-color: #fff;
 }

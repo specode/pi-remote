@@ -207,8 +207,10 @@ export function applyRpc(state, ev) {
         partialResult: ev.partialResult,
       });
     case 'tool_execution_end':
+      // 结束后只用最终结果；丢掉进行中的部分结果，不再显示其中的临时图片，也不占内存
       return setTool(state, ev.toolCallId, {
         phase: 'done',
+        partialResult: undefined,
         toolName: ev.toolName,
         result: ev.result,
         isError: !!ev.isError,

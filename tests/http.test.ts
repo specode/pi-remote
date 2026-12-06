@@ -5,7 +5,8 @@ import { request } from 'node:http';
 import { once } from 'node:events';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { mkdtemp, mkdir, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, open, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
 import { Sessions } from '../src/sessions/index.ts';
 import { Pool } from '../src/workers/index.ts';
 import { httpService } from '../src/http/index.ts';
@@ -298,4 +299,118 @@ test('reload 与 ask 接口：后台进程重新加载前通知页面；问卷�
   assert.deepEqual(e.data, { type: 'detached', reason: 'reload' });
   const again = (await call('/api/sessions/open', { body: { path: file } })).data.workerId;
   assert.notEqual(again, id);
+});
+
+const PNG = Buffer.from('89504e470d0a1a0a0000000d4948445200000001000000010806000000', 'hex');
+test('本机图片接口：realpath、按魔数放行、大小上限、ETag、越权与异常输入', { timeout: 10000 }, async (t) => {
+  const { d, call } = await app(t, false);
+  const pics = join(d, 'pics');
+  await mkdir(join(pics, 'sub'), { recursive: true });
+  await writeFile(join(pics, 'a.png'), PNG);
+  await writeFile(join(pics, '图 片.txt'), PNG); // 扩展名不算数，按内容
+  await writeFile(join(pics, 'evil.png'), '<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"/>');
+  await writeFile(join(pics, 'page.png'), '<html><script>alert(1)</script>');
+  await symlink(join(pics, 'a.png'), join(pics, 'sub', 'link.png'));
+  await symlink(join(pics, 'evil.png'), join(pics, 'sub', 'evil-link.png'));
+  const big = await open(join(pics, 'big.png'), 'w');
+  await big.write(PNG);
+  await big.truncate(33 * 1024 * 1024); // 稀疏文件，不占空间
+  await big.close();
+  execFileSync('mkfifo', [join(pics, 'fifo.png')]);
+  const img = (p: string, opts: any = {}) => call('/api/image?path=' + encodeURIComponent(p), opts);
+
+  const ok = await img(join(pics, 'a.png'));
+  assert.equal(ok.status, 200);
+  assert.equal(ok.headers['content-type'], 'image/png');
+  assert.equal(ok.headers['content-length'], String(PNG.length));
+  assert.equal(ok.headers['cache-control'], 'private, no-cache');
+  assert.equal(ok.headers['x-content-type-options'], 'nosniff');
+  assert.match(ok.headers['content-security-policy'], /sandbox/);
+  const etag = ok.headers.etag;
+  assert.equal((await img(join(pics, 'a.png'), { headers: { 'If-None-Match': etag } })).status, 304);
+  const head = await img(join(pics, 'a.png'), { method: 'HEAD' });
+  assert.deepEqual([head.status, head.data, head.headers['content-type']], [200, '', 'image/png']);
+  assert.equal((await img(join(pics, 'sub', 'link.png'))).headers.etag, etag, '符号链接解析到同一文件');
+  const txt = await img(join(pics, '图 片.txt'), { headers: { Host: 'host.test.ts.net' } });
+  assert.equal(txt.headers['content-type'], 'image/png');
+  assert.match(txt.headers['content-disposition'], /^inline; filename\*=UTF-8''%E5%9B%BE%20%E7%89%87\.txt$/);
+  assert.match((await call('/api/image?download=1&path=' + encodeURIComponent(join(pics, 'a.png')))).headers['content-disposition'], /^attachment/);
+
+  for (const [p, status] of [
+    [join(pics, 'evil.png'), 415],
+    [join(pics, 'page.png'), 415],
+    [join(pics, 'sub', 'evil-link.png'), 415],
+    [join(pics, 'big.png'), 413],
+    [join(pics, 'fifo.png'), 404], // 不打开 FIFO，否则会一直阻塞
+    [pics, 404],
+    [join(pics, 'missing.png'), 404],
+    [join(pics, 'a.png', 'x.png'), 404],
+    ['relative/a.png', 400],
+    ['~nobody/a.png', 400],
+    ['', 400],
+    ['/tmp/\0.png', 400],
+  ] as const) {
+    const r = await img(p);
+    assert.equal(r.status, status, p);
+    assert.equal(typeof r.data.error, 'string');
+  }
+  assert.equal((await call('/api/image')).status, 400);
+  assert.equal((await call('/api/image?path=%E0%A4%A')).status, 400);
+  assert.equal((await call('/api/image', { method: 'POST', body: {} })).status, 404);
+  // 跨站与 Host 校验同其他接口
+  for (const headers of [{ 'Sec-Fetch-Site': 'cross-site' }, { Host: 'evil.test' }, { Origin: 'http://evil.test' }])
+    assert.equal((await img(join(pics, 'a.png'), { headers })).status, 403);
+  assert.equal((await img(join(pics, 'a.png'), { headers: { 'Sec-Fetch-Site': 'same-origin', 'Sec-Fetch-Dest': 'image' } })).status, 200);
+});
+
+test('~ 按服务进程的 HOME 展开', async (t) => {
+  const { d, call } = await app(t, false);
+  const home = process.env.HOME;
+  process.env.HOME = d;
+  t.after(() => (process.env.HOME = home));
+  await writeFile(join(d, 'h.png'), PNG);
+  assert.equal((await call('/api/image?path=' + encodeURIComponent('~/h.png'))).status, 200);
+});
+
+test('快照与事件把 base64 图片换成 /api/media 引用；引用可取回原字节并长期缓存', { timeout: 10000 }, async (t) => {
+  const { file, port, call } = await app(t, false);
+  const id = (await call('/api/sessions/open', { body: { path: file } })).data.workerId;
+  const url = `/api/workers/${id}`;
+  const image = { type: 'image', mimeType: 'image/png', data: PNG.toString('base64') };
+  const sse = await connect(port, url + '/events');
+  t.after(() => sse.close());
+  await sse.next();
+  await call(url + '/command', { body: { type: 'prompt', message: 'look', images: [image] } });
+  let e;
+  do e = await sse.next();
+  while (!(e.event === 'rpc' && e.data.type === 'message_end' && e.data.message.role === 'user'));
+  const live = e.data.message.content[1];
+  assert.equal(live.data, undefined);
+  assert.match(live.mediaUrl, /^\/api\/media\/[0-9a-f]{64}$/);
+  const snap = await connect(port, url + '/events');
+  const s = (await snap.next()).data;
+  snap.close();
+  assert.equal(s.messages[0].content[1].mediaUrl, live.mediaUrl);
+  assert.equal(JSON.stringify(s).includes(image.data), false, '快照不再携带 base64');
+  const got = await fetch(`http://127.0.0.1:${port}${live.mediaUrl}`);
+  assert.equal(got.status, 200);
+  assert.equal(got.headers.get('content-type'), 'image/png');
+  assert.equal(got.headers.get('cache-control'), 'private, max-age=31536000, immutable');
+  assert.deepEqual(Buffer.from(await got.arrayBuffer()), PNG);
+  const again = await call(live.mediaUrl, { headers: { 'If-None-Match': got.headers.get('etag') } });
+  assert.equal(again.status, 304);
+  assert.equal((await call(live.mediaUrl + '?retry=1', { method: 'HEAD' })).status, 200);
+  const msgs = (await call(url + '/command', { body: { type: 'get_messages' } })).data.data.messages;
+  assert.equal(msgs[0].content[1].mediaUrl, live.mediaUrl, 'get_messages 也用引用');
+  assert.equal((await call('/api/media/' + '0'.repeat(64))).status, 404);
+  for (const bad of ['/api/media/xyz', '/api/media/' + 'A'.repeat(64)]) assert.equal((await call(bad)).status, 404);
+  assert.equal((await call(live.mediaUrl, { headers: { 'Sec-Fetch-Site': 'cross-site' } })).status, 403);
+});
+
+test('CSP 只为远程图片放开 https:，其余来源不变', async (t) => {
+  const { call } = await app(t);
+  const csp = (await call('/')).headers['content-security-policy'];
+  assert.match(csp, /img-src 'self' data: blob: https:;/);
+  assert.match(csp, /default-src 'self';/);
+  assert.doesNotMatch(csp, /connect-src/);
 });

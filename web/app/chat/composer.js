@@ -159,11 +159,19 @@ export function Composer({
         </div>`
       : null}
     ${images.length
-      ? html`<div class="attachments">
+      ? html`<div class="attachments" data-viewer-group>
           ${images.map(
             (img, i) => html`<div key=${img.id} class="attachment">
-              <img src=${img.preview} alt="" />
-              <button aria-label="移除图片" onClick=${() => setImages(images.filter((_, j) => j !== i))}>
+              <button
+                type="button"
+                class="attachment-view"
+                data-viewer-src=${img.preview}
+                data-viewer-alt=${img.name}
+                aria-label=${'查看待发送的图片：' + img.name}
+              >
+                <img src=${img.preview} alt="" />
+              </button>
+              <button class="attachment-remove" aria-label=${'移除图片：' + img.name} onClick=${() => setImages(images.filter((_, j) => j !== i))}>
                 <${Icon} name="close" size=${14} />
               </button>
             </div>`,
@@ -225,7 +233,7 @@ async function prepareImage(file) {
   }
   const dataUrl = await readAsDataUrl(blob);
   const data = dataUrl.slice(dataUrl.indexOf(',') + 1);
-  return { id: ++imgSeq, data, mimeType, preview: dataUrl };
+  return { id: ++imgSeq, data, mimeType, preview: dataUrl, name: file.name || '图片' };
 }
 
 async function tooLarge(file) {

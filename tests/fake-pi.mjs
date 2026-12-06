@@ -60,7 +60,7 @@ function command(q) {
       }
       state.isStreaming = true;
       send({ type: 'agent_start' });
-      msg({ role: 'user', content: q.message });
+      msg({ role: 'user', content: q.images?.length ? [{ type: 'text', text: q.message }, ...q.images] : q.message });
       send({ type: 'message_start', message: { role: 'assistant', content: [], stopReason: 'pending' } });
       send({
         type: 'message_update',

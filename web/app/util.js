@@ -54,13 +54,6 @@ export function formatDuration(ms) {
   return Math.floor(ms / 60000) + 'm' + Math.round((ms % 60000) / 1000) + 's';
 }
 
-const SAFE_IMAGE = /^image\/(png|jpeg|gif|webp)$/;
-// 只为常见位图生成 data URL，避免把任意 MIME 塞进 src
-export function imageDataUrl(block) {
-  if (!block || typeof block.data !== 'string' || !SAFE_IMAGE.test(block.mimeType || '')) return null;
-  return `data:${block.mimeType};base64,${block.data}`;
-}
-
 export function store(key, value) {
   try {
     if (value == null) localStorage.removeItem(key);

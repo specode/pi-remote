@@ -106,13 +106,29 @@ tailscale serve status
 
 在手机上连入 tailnet，打开 `https://<hostname>/`。使用 **Serve，不是 Funnel**。确认该端口未被其他 Serve 服务占用。不要公开反代、开放局域网监听，也不要让不可信的本机进程/代理代填身份头。默认依赖 ACL 限制访问者；没有 ACL 隔离时应开启 `requireIdentity`。能操作 Pi 基本等于能以本机用户运行命令。Serve 端到端、带标签节点及手机锁屏请在自己的 tailnet 实测。
 
+## 图片
+
+- **发送**：输入框可选图或粘贴；过大或不常见的格式（如 HEIC）会先缩放、转成 JPEG。点预览可全屏查看。
+- **回复里的本机图片**：Markdown 图片指向本机时直接显示，支持绝对路径、`~/…`、相对会话工作目录的路径和 `file://` URL，经 `GET /api/image?path=…` 加载。
+- **工具结果**：工具返回的图片在卡片折叠时也以缩略图显示在摘要行下方，运行中的图片更新会实时替换。成功结束的工具如果没有返回图片，但在参数或 `details` 的路径类字段里给出了图片文件（例如图片生成工具的 `savedPaths`），也会显示该文件；读不到的静默跳过。不从工具输出的正文里猜路径。
+- **远程图片**：回复里的 `https://` 图片先显示占位，点按后才请求，模型无法借图片 URL 外带数据；`http://` 图片只给链接。
+- **查看器**：点按任意图片在应用内全屏查看。双指或滚轮缩放、拖动平移、双击放大/复原；左右滑动或方向键在整段对话的图片之间切换；下滑、Esc、返回键或返回手势关闭。“保存”下载图片；浏览器支持 Web Share（HTTPS 或 localhost）时可“分享”。
+- **体验**：缩略图框高度固定，加载前后不改变行高；历史里的图片按需懒加载；加载失败显示原因（文件不存在、格式不支持、过大等），点按重试。
+
+服务端的边界：
+
+- `GET /api/image?path=` 接受绝对路径或 `~/…`（相对路径由页面按会话工作目录解析后再传）。先解析 realpath，只读普通文件（不打开 FIFO、设备），上限 32 MiB；类型只按文件头魔数判定，只放行 PNG、JPEG、GIF、WebP，不看扩展名，不出 SVG。响应带 `ETag`、`Cache-Control: private, no-cache` 和 `Content-Security-Policy: sandbox`；`download=1` 时以附件返回。与其他接口一样校验 `Host`、`Origin`、`Sec-Fetch-Site`。
+- 不限制在工作目录内：生成的图片常在 `/tmp`、`~/.pi` 等处，而能访问本服务的人本来就能经 Pi 以本机用户执行命令。收窄靠“只出图片内容”。
+- 快照和实时事件把 base64 图片块换成 `{type: "image", mimeType, mediaUrl: "/api/media/<sha256>"}`，重连时不再重传历史里的图片（长会话里的图片可达数百 MB）。`GET /api/media/<sha256>` 返回仍在某个打开的会话里的图片，同样核对魔数，按内容地址长期缓存（`immutable`）；会话关闭后返回 404，重新打开即可。`get_messages` 命令的响应也是这种形式。
+- 页面 CSP 为点按加载的远程图片放开 `img-src https:`。远程图片地址只能由 Markdown 过滤钩子产生：它去掉 `srcset`、`background`、`poster` 和模型给出的 `data-*` 属性，远程图片在点按前不设 `src`。
+
 ## 并存与限制
 
 - 没装桥接扩展时，同一会话别同时在 CLI 和网页写。服务轮询文件的 inode、大小和修改时间，检测**空闲期**的外部改动并阻止新写命令；重新打开后加载磁盘历史。最近 30 秒改动且没有活跃 Worker 的文件也会在列表提示。不是文件锁，无法可靠区分运行期间的并发写入。装了扩展的终端由上节的交接机制保证只有一个写入方。
 - SSE 每次连接先发送 `snapshot`，随后每 15 秒发送具名心跳 `event: ping`（`data: {}`）。不订阅 `ping` 不影响实时事件。
 - 快照中的 `dialogDeadlines` 按对话框 ID 给出 ISO 8601 截止时间，只含带 `timeout` 的未作答对话框，重连不会重置倒计时。`runningTools` 按 `toolCallId` 列出已开始但未结束的工具；每项包含 `toolName`、`args` 和最近一次更新的 `partialResult`（尚无更新时为 `null`）。两个字段没有条目时均为 `{}`。
 - 快照还包含 `host`（`{kind: "worker"}` 或 `{kind: "terminal", pid}`）、`asks`（终端里打开的问卷）、`hostPrompt`（终端里只能在电脑作答的对话框）和 `takeover`（有终端在等后台进程空闲后接手）。`worker` 事件新增 `detached`（宿主离开，`reason` 为 `handover`、`reload`、`terminal_switched`、`terminal_closed`，页面应重新打开会话）和 `takeover`。
-- RPC 事件保留 Pi 原格式（含毫秒时间戳）；服务生成的日期为 ISO 8601。`worker.dialog_resolved`（`event: worker`，`data: {"type":"dialog_resolved","id":"…"}`）通知其他标签页关闭已作答 / 超时的弹框。
+- RPC 事件保留 Pi 原格式（含毫秒时间戳），唯一的改写是图片块外置为 `mediaUrl`（见上节）；服务生成的日期为 ISO 8601。`worker.dialog_resolved`（`event: worker`，`data: {"type":"dialog_resolved","id":"…"}`）通知其他标签页关闭已作答 / 超时的弹框。
 - 图片和命令使用 JSON，请求体上限 16 MiB。冷启动和大历史首次加载可能有短暂等待；不预热 Pi，不会自动注册后台自启。
 
 ## 设计与许可

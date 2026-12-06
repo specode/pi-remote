@@ -314,3 +314,21 @@ test('问卷回答：单选、多选、自己输入；未答完返回 null', asy
     { questionIndex: 0, optionIndexes: [1] },
   ]);
 });
+
+test('工具执行中的图片：每次更新替换部分结果；结束后只留最终结果', () => {
+  const img = (d) => ({ type: 'image', mimeType: 'image/png', data: d });
+  let s = S.fromSnapshot(snapshot({ runningTools: { t1: { toolName: 'shot', args: {}, partialResult: { content: [img('A')] } } } }));
+  assert.equal(s.tools.t1.partialResult.content[0].data, 'A');
+  s = S.applyRpc(s, { type: 'tool_execution_update', toolCallId: 't1', toolName: 'shot', args: {}, partialResult: { content: [img('B')] } });
+  assert.deepEqual(s.tools.t1.partialResult.content.map((b) => b.data), ['B']);
+  s = S.applyRpc(s, {
+    type: 'tool_execution_end',
+    toolCallId: 't1',
+    toolName: 'shot',
+    result: { content: [{ type: 'image', mimeType: 'image/png', mediaUrl: '/api/media/' + 'c'.repeat(64) }] },
+    isError: false,
+  });
+  assert.equal(s.tools.t1.phase, 'done');
+  assert.equal(s.tools.t1.partialResult, undefined);
+  assert.equal(s.tools.t1.result.content[0].mediaUrl.length, 75);
+});

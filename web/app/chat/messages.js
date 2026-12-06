@@ -1,10 +1,15 @@
 // 消息流渲染：用户消息、助手正文、思考（默认折叠）、工具调用（一行摘要，可展开）。
-import { html, useMemo, useState } from '../html.js';
-import { Component } from 'preact';
+import { html, useContext, useLayoutEffect, useMemo, useRef, useState } from '../html.js';
+import { Component, createContext } from 'preact';
 import { renderMarkdown } from '../markdown.js';
 import { indexToolResults, messageText, collectToolCallIds } from './store.js';
-import { cx, formatDuration, imageDataUrl, clockTime, formatTokens } from '../util.js';
+import { cx, formatDuration, clockTime, formatTokens } from '../util.js';
+import { imageBlockSrc, toolImagePaths } from '../image-src.js';
+import { Thumb, hydrateMarkdownImages, onMarkdownClick } from '../images.js';
 import { Icon } from '../icons.js';
+
+// 会话工作目录：Markdown 里的相对图片路径按它解析
+const CwdContext = createContext(null);
 
 // props 浅比较不变就跳过渲染：已完成的消息对象在 reducer 里保持同一引用
 class Pure extends Component {
@@ -19,7 +24,7 @@ class Pure extends Component {
   }
 }
 
-export function MessageList({ messages, streaming, tools, isRunning }) {
+export function MessageList({ messages, streaming, tools, isRunning, cwd }) {
   const toolResults = useMemo(() => indexToolResults(messages), [messages]);
   const callIds = useMemo(() => collectToolCallIds(messages, streaming), [messages, streaming]);
   const items = [];
@@ -47,7 +52,10 @@ export function MessageList({ messages, streaming, tools, isRunning }) {
         streaming=${true}
       />`,
     );
-  return html`<div class="messages">${items}</div>`;
+  // data-viewer-group：查看器在整段对话的图片之间左右切换
+  return html`<${CwdContext.Provider} value=${cwd || null}>
+    <div class="messages" data-viewer-group>${items}</div>
+  <//>`;
 }
 
 function renderMessage(props) {
@@ -92,15 +100,29 @@ function renderMessage(props) {
 }
 
 function Markdown({ text, streaming }) {
-  return html`<div class="md" dangerouslySetInnerHTML=${{ __html: renderMarkdown(text, !streaming) }}></div>`;
+  const cwd = useContext(CwdContext);
+  const ref = useRef();
+  const out = renderMarkdown(text, !streaming, cwd);
+  // innerHTML 更新后接管图片框；流式生成中的路径可能不完整，等这段文字完成再加载
+  useLayoutEffect(() => hydrateMarkdownImages(ref.current, !streaming), [out, streaming]);
+  return html`<div class="md" ref=${ref} onClick=${onMarkdownClick} dangerouslySetInnerHTML=${{ __html: out }}></div>`;
+}
+
+// 一行缩略图。多张时用固定大小的方格，加载前后宽度不变，换行位置也就不变
+function ThumbRow({ items, class: cls }) {
+  if (!items.length) return null;
+  return html`<div class=${cx('msg-images', items.length > 1 && 'multi', cls)}>
+    ${items.map((t, i) => html`<${Thumb} key=${i + ':' + t.src} ...${t} />`)}
+  </div>`;
+}
+
+function blockThumbs(blocks) {
+  const srcs = blocks.map(imageBlockSrc).filter(Boolean);
+  return srcs.map((src, i) => ({ src, alt: srcs.length > 1 ? `图片 ${i + 1}` : '图片' }));
 }
 
 function Images({ blocks }) {
-  const imgs = blocks.map(imageDataUrl).filter(Boolean);
-  if (!imgs.length) return null;
-  return html`<div class="msg-images">
-    ${imgs.map((src, i) => html`<a key=${i} href=${src} target="_blank"><img src=${src} alt="图片" /></a>`)}
-  </div>`;
+  return html`<${ThumbRow} items=${blockThumbs(blocks)} />`;
 }
 
 // user / custom 的 content：string 或 (text|image)[]
@@ -125,7 +147,9 @@ export function AssistantMessage({ message, toolResults, tools, isRunning, strea
   return html`<div class=${cx('msg msg-assistant', streaming && 'is-streaming')}>
     ${blocks.map((b, i) => {
       if (!b) return null;
-      if (b.type === 'text') return b.text ? html`<${Markdown} key=${i} text=${b.text} streaming=${streaming} />` : null;
+      // 只有最后一块还在生成；前面的文字块已经完整，可以照常缓存和加载图片
+      if (b.type === 'text')
+        return b.text ? html`<${Markdown} key=${i} text=${b.text} streaming=${streaming && i === lastIdx} />` : null;
       if (b.type === 'thinking')
         return html`<${Thinking} key=${i} block=${b} active=${streaming && i === lastIdx} />`;
       if (b.type === 'toolCall')
@@ -239,6 +263,17 @@ export function ToolCall({ call, result, live, isRunning, streaming }) {
   const summary = argSummary(args, call.partialArgs);
   const text = resultText(output);
   const images = Array.isArray(output?.content) ? output.content.filter((b) => b && b.type === 'image') : [];
+  const cwd = useContext(CwdContext);
+  // 结果里没有图片时，再看参数和 details 里结构化给出的本机图片路径（如图片工具的 savedPaths）
+  // 只在成功结束后识别：运行中文件可能还没写完，或仍是上一次的内容
+  const paths = useMemo(
+    () => (images.length || status !== 'ok' ? [] : toolImagePaths({ args, details: output?.details, cwd })),
+    [images.length, status, args, output?.details, cwd],
+  );
+  const thumbs = [
+    ...blockThumbs(images),
+    ...paths.map((p) => ({ src: p.src, alt: p.name, caption: p.path, name: p.name, optional: true })),
+  ];
 
   return html`<div class=${cx('tool', 'tool-' + status, open && 'open')}>
     <button class="tool-head" onClick=${() => setOpen(!open)} aria-expanded=${open}>
@@ -247,6 +282,7 @@ export function ToolCall({ call, result, live, isRunning, streaming }) {
       <span class="tool-summary">${summary}</span>
       ${duration != null ? html`<span class="tool-dur">${formatDuration(duration)}</span>` : null}
     </button>
+    ${thumbs.length ? html`<div class="tool-thumbs"><${ThumbRow} items=${thumbs} class="in-tool" /></div>` : null}
     ${open
       ? html`<div class="tool-body">
           ${hasArgs
@@ -256,7 +292,7 @@ export function ToolCall({ call, result, live, isRunning, streaming }) {
               : null}
           ${text || images.length
             ? html`<div class="tool-sec">${status === 'running' ? '输出（进行中）' : isError ? '错误' : '输出'}</div>
-                <${LongText} text=${text} /><${Images} blocks=${images} />`
+                <${LongText} text=${text} />${images.length && !text ? html`<div class="muted">图片见上方</div>` : null}`
             : html`<div class="tool-sec muted">${status === 'none' ? '没有结果' : status === 'ok' ? '无文本输出' : '等待结果…'}</div>`}
         </div>`
       : null}

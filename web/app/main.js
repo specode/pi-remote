@@ -2,6 +2,7 @@
 import { html, render, useEffect, useState } from './html.js';
 import { useRoute } from './router.js';
 import { Toasts } from './ui.js';
+import { ImageViewer } from './viewer.js';
 import { installViewportFit } from './viewport.js';
 import { DirsScreen, BrowseScreen } from './screens/dirs.js';
 import { SessionsScreen } from './screens/sessions.js';
@@ -49,6 +50,7 @@ function App() {
   return html`<div class=${wide && side ? 'app split' : 'app'}>
     ${wide && side ? html`<aside class="pane side">${side}</aside>` : null}
     <main class="pane main">${main}</main>
+    <${ImageViewer} />
     <${Toasts} />
   </div>`;
 }

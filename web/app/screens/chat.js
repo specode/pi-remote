@@ -224,6 +224,16 @@ function ChatScreen({ workerId, path, cwd }) {
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
+  // 图片加载完成可能改变高度（例如单张图的宽度变化导致换行）；贴底时继续贴底
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const onLoad = (e) => {
+      if (e.target.tagName === 'IMG' && stick.current) el.scrollTop = el.scrollHeight;
+    };
+    el.addEventListener('load', onLoad, true);
+    return () => el.removeEventListener('load', onLoad, true);
+  }, []);
   const toBottom = () => {
     const el = scrollRef.current;
     stick.current = true;
@@ -407,7 +417,13 @@ function ChatScreen({ workerId, path, cwd }) {
             <div>发送第一条消息开始</div>
           </div>`
         : null}
-      <${MessageList} messages=${s.messages} streaming=${s.streaming} tools=${s.tools} isRunning=${s.isRunning} />
+      <${MessageList}
+        messages=${s.messages}
+        streaming=${s.streaming}
+        tools=${s.tools}
+        isRunning=${s.isRunning}
+        cwd=${dir}
+      />
     </div>
     ${showDown
       ? html`<button class="to-bottom" onClick=${toBottom} aria-label="滚动到最新"><${Icon} name="down" /></button>`

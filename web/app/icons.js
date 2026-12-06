@@ -19,6 +19,9 @@ const P = {
   search: 'M11 4a7 7 0 100 14 7 7 0 000-14zM20 20l-4-4',
   monitor: 'M3 5h18v11H3zM8 20h8M12 16v4',
   copy: 'M9 9h10v10H9zM5 15V5h10',
+  share: 'M12 15V3M8 7l4-4 4 4M5 12v7a1 1 0 001 1h12a1 1 0 001-1v-7',
+  download: 'M12 4v11M7 10l5 5 5-5M5 20h14',
+  external: 'M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 01-1 1H5a1 1 0 01-1-1V7a1 1 0 011-1h5',
 };
 
 export function Icon({ name, size = 20, class: cls = '' }) {
