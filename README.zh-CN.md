@@ -50,7 +50,7 @@ node --test               # 离线测试；所有子进程都是 fake-pi
 - **终端退出或换到别的会话**：手机自动改由后台进程继续。
 - **同一会话开了两个终端**：后开的暂停输入，先开的那个关闭后自动接手。
 
-终端底栏的 `📱` 表示已协同，`📱 2` 表示有两个页面在看。`/remote` 查看状态，`/remote off` 让本终端脱离协同，`/remote on` 恢复。
+终端底栏的 `⇄` 表示已协同，`⇄ 2` 表示有两个页面在看，`⇄ ‖` 表示输入暂停、等待接手。可用环境变量 `PI_REMOTE_ICON` 换成其他字形（如 Nerd Font 图标）。`/remote` 查看状态，`/remote off` 让本终端脱离协同，`/remote on` 恢复。
 
 手机输入框支持 Pi 的常用内置命令：`/model [名称]`、`/thinking [级别]`、`/name [名称]`、`/compact [说明]`、`/session`、`/copy`、`/new`、`/resume`、`/reload`。`/settings`、`/login`、`/tree`、`/fork`、`/export` 等只能在电脑终端使用，网页会拦下并保留输入。扩展命令、技能和提示模板照常发给 Pi。
 

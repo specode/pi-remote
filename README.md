@@ -65,7 +65,7 @@ A session always has exactly one Pi process writing to it:
 - **Terminal quits or switches session:** the phone continues on a background process automatically.
 - **Two terminals on one session:** the second pauses input until the first closes.
 
-The terminal footer shows `📱` when linked and `📱 2` when two pages are watching. `/remote` shows the status, `/remote off` unlinks this terminal, `/remote on` relinks it.
+The terminal footer shows `⇄` when linked, `⇄ 2` when two pages are watching, and `⇄ ‖` while input is paused. Set `PI_REMOTE_ICON` to use another glyph (e.g. a Nerd Font icon). `/remote` shows the status, `/remote off` unlinks this terminal, `/remote on` relinks it.
 
 The phone's input box implements Pi's everyday built-in commands: `/model [name]`, `/thinking [level]`, `/name [name]`, `/compact [instructions]`, `/session`, `/copy`, `/new`, `/resume`, `/reload`. Terminal-only commands such as `/settings`, `/login`, `/tree`, `/fork` and `/export` are stopped with a notice instead of being sent to the model. Extension commands, skills and prompt templates go to Pi as usual.
 

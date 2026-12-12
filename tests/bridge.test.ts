@@ -51,12 +51,12 @@ test('终端成为宿主：手机打开即附着，事件实时转发，命令�
   assert.ok(h instanceof TerminalHost);
   assert.equal(h.pid, process.pid);
   assert.equal(term.bridge.role, 'host');
-  assert.equal(term.status, '📱');
+  assert.equal(term.status, '⇄');
 
   const wire: any[] = [];
   h.on('wire', (_k, e) => wire.push(e));
   h.attachClient();
-  await until(() => term.status === '📱 1');
+  await until(() => term.status === '⇄ 1');
 
   term.reply('你好');
   await until(() => h.buf.messages.length === 1 && !h.buf.isRunning);

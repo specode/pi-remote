@@ -336,9 +336,12 @@ export class Bridge implements BridgeState {
   private updateUi() {
     const ui = this.ctx?.hasUI ? this.ctx.ui : null;
     if (!ui) return;
-    const status =
-      this.role === 'host' ? (this.viewers ? `📱 ${this.viewers}` : '📱') : this.role === 'blocked' ? '📱 等待接手' : undefined;
-    ui.setStatus('pi-remote', status);
+    // ⇄ 已协同；⇄ N 有 N 个页面在看；⇄ ‖ 输入暂停、等待接手。PI_REMOTE_ICON 可换成别的字形（如 Nerd Font）。
+    const icon = process.env.PI_REMOTE_ICON || '⇄';
+    const text =
+      this.role === 'host' ? (this.viewers ? `${icon} ${this.viewers}` : icon) : this.role === 'blocked' ? `${icon} ‖` : undefined;
+    const color = this.role === 'blocked' ? 'warning' : 'accent';
+    ui.setStatus('pi-remote', text && ui.theme?.fg ? ui.theme.fg(color, text) : text);
     ui.setWidget('pi-remote', this.role === 'blocked' ? this.blockedText() : undefined);
   }
 
